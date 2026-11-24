@@ -23,6 +23,7 @@ Create the following clean modular directory layout:
 
 ```text
 teams-databricks-prod-bot/
+├── README.md                    # Cross-platform setup, configuration & usage guide
 ├── PROJECT_SPEC.md
 ├── PROJECT_FLOW_AND_CONCEPTS.md # Living architecture flow, concepts & modification log
 ├── .env.example
