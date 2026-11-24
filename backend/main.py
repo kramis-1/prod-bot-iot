@@ -91,10 +91,8 @@ class ProductionDataBot(ActivityHandler):
         card_json = build_adaptive_card(state, mode=self.agent.settings.mode)
         fallback_text = build_plain_text_fallback(state)
 
-        reply = MessageFactory.attachment(
-            CardFactory.adaptive_card(card_json),
-            text=fallback_text,
-        )
+        reply = MessageFactory.attachment(CardFactory.adaptive_card(card_json))
+        reply.summary = fallback_text
         await turn_context.send_activity(reply)
 
     async def on_members_added_activity(

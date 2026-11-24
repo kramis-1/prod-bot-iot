@@ -11,8 +11,9 @@ Use this step-by-step script during your **IIT Bombay GenAI Capstone Demo / Viva
    ```powershell
    .\.venv\Scripts\uvicorn.exe backend.main:app --host 127.0.0.1 --port 3978
    ```
-3. Open **http://127.0.0.1:3978** in your browser and confirm the sidebar Runtime Status dot is **green** (`v_customer_iot_health`, `openai/gpt-oss-120b`, `14 chunks` or similar).
-4. Optional: Keep a terminal ready to run `.\.venv\Scripts\pytest.exe -v tests/test_evaluation.py` live to show automated grading tests passing.
+3. Open **http://127.0.0.1:3978** in your browser and confirm the sidebar Runtime Status dot is **green** (`v_customer_iot_health`, `openai/gpt-oss-120b`, `13 chunks`).
+4. Optional (Live Teams Bot Channel): Open **Bot Framework Emulator** $\rightarrow$ **Open Bot** $\rightarrow$ `http://127.0.0.1:3978/api/messages` (blank credentials) $\rightarrow$ **Connect** to demo rendered interactive Adaptive Cards directly via `/api/messages`.
+5. Optional (Automated Grading Proof): Keep a terminal ready to run `pytest -v tests/test_evaluation.py` live to show all 31 tests passing.
 
 ---
 

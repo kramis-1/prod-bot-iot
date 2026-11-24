@@ -179,9 +179,17 @@ $res.generated_sql
 $res.answer
 ```
 
-### 3. Microsoft Teams Adaptive Cards & Sideloading
-- **Visual Card Preview:** Click **Copy Card JSON** in the Chat UI drawer and paste into https://adaptivecards.io/designer/ (Host App: **Microsoft Teams**).
-- **Live Microsoft Teams Sideloading:** Expose port `3978` via `ngrok http 3978`, point your Azure Bot messaging endpoint to `https://<ngrok-host>/api/messages`, populate `MICROSOFT_APP_ID`/`MICROSOFT_APP_PASSWORD` in `.env`, and sideload `teams_manifest/manifest.json`.
+### 3. Microsoft Teams Adaptive Cards & Bot Framework Testing
+- **Option A — Free Local Bot Framework Emulator (Zero Azure / Zero M365 Account Needed):**
+  1. Install Microsoft **Bot Framework Emulator** (`winget install -e --id Microsoft.BotFrameworkEmulator` on Windows, or download from https://github.com/microsoft/BotFramework-Emulator/releases).
+  2. Keep `MICROSOFT_APP_ID`, `MICROSOFT_APP_PASSWORD`, and `MICROSOFT_APP_TENANT_ID` blank in `.env` and start `uvicorn`.
+  3. Open Bot Framework Emulator $\rightarrow$ **Open Bot** $\rightarrow$ enter `http://127.0.0.1:3978/api/messages` (leave credentials blank) $\rightarrow$ **Connect**.
+  4. Send any Smart Home IoT question to view interactive Adaptive Cards v1.5 (including the clickable **Toggle Executed SQL** action) live through `/api/messages`.
+- **Option B — Real Microsoft Teams Sideloading (`Azure Bot F0` Free Tier + Tunnel):**
+  1. Create a Single-Tenant **Azure Bot** (`F0` Free tier) in Azure Portal, enable the **Microsoft Teams** channel, and paste `MICROSOFT_APP_ID`, `MICROSOFT_APP_PASSWORD`, and `MICROSOFT_APP_TENANT_ID` into `.env`.
+  2. Expose port `3978` via `ngrok http 3978` (or Microsoft Dev Tunnels) and set your Azure Bot Messaging Endpoint to `https://<your-tunnel-host>/api/messages`.
+  3. Set `bots[0].botId` in `teams_manifest/manifest.json` to your App ID, zip it with `color.png` (`192×192`) and `outline.png` (`32×32`), and upload into an M365 Teams org/dev tenant.
+- **Visual Card Preview (Browser):** Click **Copy Card JSON** in the Web Chat UI drawer and paste into https://adaptivecards.io/designer/ (Host App: **Microsoft Teams**).
 
 ---
 
