@@ -69,6 +69,7 @@ sequenceDiagram
     participant API as FastAPI Lifespan
     participant CFG as Settings (config.py)
     participant PREP as prepare_iot_data.py
+    participant HF as Hugging Face Hub
     participant DUCK as DuckDB (prod_iot.duckdb)
     participant RAG as RunbookRetriever
     participant PROBE as Subprocess Probe
@@ -77,8 +78,10 @@ sequenceDiagram
     API->>CFG: reload_settings() from .env
     CFG-->>API: MODE=LOCAL, active LLM and paths
     API->>PREP: prepare_database(force=False)
+    PREP->>HF: Fetch hoangbang/smart-home-energy-prediction (datasets / Parquet API)
+    HF-->>PREP: 15882 real Zigbee multi-room & appliance rows (or offline fallback)
     PREP->>DUCK: Create raw_iot_telemetry (10k Smart Home rows + PII/wifi_psk_hash)
-    PREP->>DUCK: Create v_customer_iot_health (masks PII + computes kWh & connectivity_score)
+    PREP->>DUCK: Create v_customer_iot_health (masks PII + data_source + kWh + connectivity_score)
     DUCK-->>API: Smart Home Fleet DB ready (OTA v2.2.0-rc1 + ERR + DQ alerts)
     API->>RAG: ingest_runbooks(force=False)
     RAG->>RAG: chunk_markdown(iot_errors.md) by headings & extract ERR/DQ codes

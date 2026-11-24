@@ -81,9 +81,9 @@ Run in terminal during viva:
    - Baseline room-by-room Zigbee temperatures (`T1`–`T9`), relative humidities (`RH_1`–`RH_9`), and appliance/lighting power consumption come directly from the public Hugging Face dataset [`hoangbang/smart-home-energy-prediction`](https://huggingface.co/datasets/hoangbang/smart-home-energy-prediction) (UCI Smart Home Appliances Energy Prediction, Candanedo et al.), tagged with `data_source = 'hf:hoangbang/smart-home-energy-prediction'` inside `v_customer_iot_health`, and enriched with multi-community fleet metadata, an OTA `v2.2.0-rc1` regression incident, and `DQ_*` data quality faults (with an `--offline` fallback).
 2. **Why Hybrid RAG instead of pure RAG or pure Text-to-SQL?**
    - *Pure RAG* hallucinates counts and cannot aggregate 10,000 live rows; *pure Text-to-SQL* returns numbers but cannot prescribe `ota-ctl rollback` commands or 10-minute Senior Living SLAs. In our LangGraph `HYBRID` path, SQL results dynamically extract `anomaly_code` values to augment the vector query, grounding remediation in live evidence.
-2. **How do you prevent LLM prompt injection from dropping tables or leaking homeowner emails?**
+3. **How do you prevent LLM prompt injection from dropping tables or leaking homeowner emails?**
    - Three layers of defense-in-depth: (a) DuckDB view `v_customer_iot_health` masks `wifi_psk_hash` and `homeowner_email`, (b) `DatabaseConnector.validate_sql()` strips comments/fences and rejects DML/DDL, multi-statement `;`, and any mention of `raw_iot_telemetry`, and (c) DuckDB connections open with `read_only=True`.
-3. **How does this promote from a laptop prototype to enterprise Databricks?**
+4. **How does this promote from a laptop prototype to enterprise Databricks?**
    - Flip `MODE=DATABRICKS` in `.env`. `backend/config.py` switches the OpenAI SDK to Databricks Mosaic AI Model Serving, `backend/db_connector.py` switches to the Databricks SQL Statement Execution REST API over Unity Catalog, and `backend/rag_retriever.py` switches to Databricks AI Vector Search—with zero changes to `agent.py`, `adaptive_cards.py`, or `main.py`.
-4. **How do you handle LLM failures or hardware limitations?**
+5. **How do you handle LLM failures or hardware limitations?**
    - Multi-model fallback (`openai/gpt-oss-120b` $\rightarrow$ `qwen/qwen3.8-27b` $\rightarrow$ deterministic fallback), 1-pass SQL self-correction on syntax/validation errors, `<think>` tag stripping for reasoning models, and subprocess probing (`_probe_native_runtime()`) that prevents native PyTorch/ChromaDB crashes on older CPUs.
