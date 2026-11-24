@@ -1,4 +1,4 @@
-# Project Flow & Core Concepts: Microsoft Teams Production Data Analysis Bot (Hybrid RAG)
+# Project Flow & Core Concepts: Microsoft Teams Smart Home IoT Fleet Analysis Bot (Hybrid RAG)
 
 > **Living Document Notice:** This file summarizes the end-to-end architecture, execution flow, and GenAI/Data Engineering concepts demonstrated in this repository. **Keep the Modification Log and affected sections updated whenever changes are made.**
 
@@ -6,12 +6,12 @@
 
 ## 1. Executive Overview & Problem Statement
 
-Manufacturing and industrial IoT teams monitor thousands of machine telemetry events across customer accounts (`CUST-101` through `CUST-110`) and plant regions (`NA-East`, `EMEA-Central`, `APAC-South`, `APAC-West`). When an incident occurs, engineers face two fragmented workflows:
+Smart Home IoT fleet operators manage thousands of residential devices (`SMART_THERMOSTAT`, `SMART_LOCK`, `SMART_PLUG`, `AIR_QUALITY_SENSOR`, `SECURITY_CAMERA`, `ZIGBEE_HUB`) deployed across managed communities (`CUST-101` *Skyline Smart Apartments* through `CUST-110` *Nordic Smart Living*) and 4 global regions (`NA-East`, `NA-West`, `EMEA-Central`, `APAC-South`). When incidents hit production—such as an **OTA firmware `v2.2.0-rc1` regression**, a `SMART_PLUG` breaker overload, or critical `SMART_LOCK` battery drain—engineers face two disconnected workflows:
 
-1. **Structured Telemetry Analytics:** Writing safe SQL queries over live sensor metrics (`air_temp_k`, `process_temp_k`, `rotational_speed_rpm`, `torque_nm`, `tool_wear_min`) to isolate impacted machines and fault counts.
-2. **Unstructured Operational Triage:** Searching troubleshooting runbooks (`data/runbooks/iot_errors.md`) for failure triggers, root causes, immediate actions, and customer SLA escalation paths.
+1. **Structured Telemetry Analytics:** Writing safe, privacy-compliant SQL over live sensor metrics (`ambient_temp_c`, `battery_pct`, `power_watts`, `rssi_dbm`, `latency_ms`, `packet_loss_pct`, `reboot_count`, `firmware_version`) without exposing homeowner PII (`wifi_psk_hash`, `homeowner_email`).
+2. **Unstructured Operational Triage:** Searching Smart Home operations runbooks (`data/runbooks/iot_errors.md`) for exact OTA rollback commands (`ota-ctl rollback`), remote relay cutoff commands, and community SLA tiers (including 10-minute safety escalation for `CUST-103` *Oakridge Senior Living*).
 
-This project unifies both into a **provider-agnostic Hybrid RAG assistant** accessible via **Microsoft Teams** (`/api/messages` with Adaptive Cards v1.5) and a local **Claude-style Web Chat UI** (`/` backed by `/api/chat`). By changing `.env` (`MODE=LOCAL` vs `MODE=DATABRICKS`), the exact same application code switches between a zero-cost local/free-tier stack and enterprise **Databricks** services.
+This project unifies both into a **provider-agnostic, multi-turn Hybrid RAG assistant** accessible via **Microsoft Teams** (`/api/messages` with Adaptive Cards v1.5) and a local **Claude-style Web Chat UI** (`/` backed by `/api/chat`). By changing `.env` (`MODE=LOCAL` vs `MODE=DATABRICKS`), the exact same application code switches between a zero-cost local/free-tier stack and enterprise **Databricks** services.
 
 ---
 
@@ -29,11 +29,11 @@ This project unifies both into a **provider-agnostic Hybrid RAG assistant** acce
 ```mermaid
 flowchart TD
     User["User (Claude-style Web UI / Teams Client)"] --> Entry{"FastAPI Entrypoint (backend/main.py)"}
-    Entry -->|"GET /"| WebUI["backend/static/index.html (Interactive Chat UI)"]
-    Entry -->|"POST /api/chat"| Agent["HybridRAGAgent (backend/agent.py)"]
+    Entry -->|"GET /"| WebUI["backend/static/index.html (Multi-Turn Chat UI)"]
+    Entry -->|"POST /api/chat + history"| Agent["HybridRAGAgent (backend/agent.py)"]
     Entry -->|"POST /api/messages"| Bot["ProductionDataBot (botbuilder-core)"] --> Agent
 
-    Agent --> Router["Node 1 - route_intent"]
+    Agent --> Router["Node 1 - route_intent (history-aware)"]
     Router -->|"SQL_ONLY"| SQLNode["Node 2 - text_to_sql"]
     Router -->|"RAG_ONLY"| RAGNode["Node 3 - runbook_rag"]
     Router -->|"HYBRID"| SQLNode
@@ -56,9 +56,9 @@ flowchart TD
 
 </details>
 
-### 2.2 Flow 1 — Startup, DuckDB Governance & Runbook Ingestion Sequence
+### 2.2 Flow 1 — Startup, Privacy Governance & Runbook Ingestion Sequence
 
-![Startup, DuckDB Governance & Runbook Ingestion Sequence](docs/diagrams/flow_1_startup_ingestion.svg)
+![Startup, Privacy Governance & Runbook Ingestion Sequence](docs/diagrams/flow_1_startup_ingestion.svg)
 
 <details>
 <summary>Mermaid Source (`sequenceDiagram`)</summary>
@@ -77,11 +77,11 @@ sequenceDiagram
     API->>CFG: reload_settings() from .env
     CFG-->>API: MODE=LOCAL, active LLM and paths
     API->>PREP: prepare_database(force=False)
-    PREP->>DUCK: Create raw_iot_telemetry (10000 rows + internal_device_secret)
-    PREP->>DUCK: Create governed view v_customer_iot_health (masks secret)
-    DUCK-->>API: Database ready (HEALTHY / CRITICAL / WARNING / DQ alerts)
+    PREP->>DUCK: Create raw_iot_telemetry (10k Smart Home rows + PII/wifi_psk_hash)
+    PREP->>DUCK: Create v_customer_iot_health (masks PII + computes kWh & connectivity_score)
+    DUCK-->>API: Smart Home Fleet DB ready (OTA v2.2.0-rc1 + ERR + DQ alerts)
     API->>RAG: ingest_runbooks(force=False)
-    RAG->>RAG: chunk_markdown(iot_errors.md) into 13 chunks
+    RAG->>RAG: chunk_markdown(iot_errors.md) by headings & extract ERR/DQ codes
     RAG->>PROBE: _probe_native_runtime() isolated check
     alt Native Torch & ChromaDB succeed
         PROBE-->>RAG: st_ok=True, chroma_ok=True
@@ -90,14 +90,14 @@ sequenceDiagram
         PROBE-->>RAG: Fallback triggered safely
         RAG->>VEC: Upsert via OfflineHash + LocalPersistentVectorStore JSON
     end
-    VEC-->>API: 13 runbook chunks indexed
+    VEC-->>API: Runbook chunks indexed & ready
 ```
 
 </details>
 
-### 2.3 Flow 2 — End-to-End `HYBRID` Query Execution Sequence
+### 2.3 Flow 2 — End-to-End `HYBRID` OTA Incident & Multi-Turn Query Sequence
 
-![End-to-End HYBRID Query Execution Sequence](docs/diagrams/flow_2_hybrid_query.svg)
+![End-to-End HYBRID OTA Incident & Multi-Turn Query Sequence](docs/diagrams/flow_2_hybrid_query.svg)
 
 <details>
 <summary>Mermaid Source (`sequenceDiagram`)</summary>
@@ -112,21 +112,21 @@ sequenceDiagram
     participant DB as DatabaseConnector
     participant RAG as RunbookRetriever
 
-    U->>API: POST /api/chat (Anomalies for CUST-101 & how to fix?)
-    API->>AG: arun(question)
+    U->>API: POST /api/chat (Is v2.2.0-rc1 causing anomalies & how to roll back? + history)
+    API->>AG: arun(question, history)
     AG->>LLM: Node 1 route_intent (SQL_ONLY / RAG_ONLY / HYBRID)
     LLM-->>AG: HYBRID
-    AG->>LLM: Node 2 text_to_sql (SELECT on v_customer_iot_health)
-    LLM-->>AG: SELECT anomaly_code, health_status, COUNT(*) ...
+    AG->>LLM: Node 2 text_to_sql (SELECT on v_customer_iot_health using history)
+    LLM-->>AG: SELECT customer_id, device_type, anomaly_code, AVG(latency_ms)...
     AG->>DB: validate_sql() + execute_query()
-    DB-->>AG: 8 rows (ERR_POWER_SURGE, ERR_TOOL_DEGRADATION, DQ_*)
+    DB-->>AG: Affected v2.2.0-rc1 devices (ERR_FIRMWARE_REGRESSION)
     Note over AG,RAG: HYBRID mode appends discovered anomaly_code values
-    AG->>RAG: Node 3 runbook_rag retrieve(question + anomaly_codes, top_k=3)
-    RAG-->>AG: Top 3 matching runbook sections from iot_errors.md
-    AG->>LLM: Node 4 synthesize (ground answer in SQL rows + runbook steps)
-    LLM-->>AG: Actionable Markdown analysis
+    AG->>RAG: Node 3 runbook_rag retrieve(question + ERR_FIRMWARE_REGRESSION, top_k=3)
+    RAG-->>AG: OTA Rollback Runbook (ota-ctl rollback to v2.1.5 + 15-min SLA)
+    AG->>LLM: Node 4 synthesize (ground answer in SQL rows + rollback steps)
+    LLM-->>AG: Actionable Markdown incident report
     AG-->>API: AgentState (answer, severity=CRITICAL, sql_result, rag_docs)
-    API-->>U: JSON + Adaptive Card v1.5 payload
+    API-->>U: JSON + Adaptive Card v1.5 payload (UI appends turn to history)
 ```
 
 </details>
@@ -146,7 +146,7 @@ sequenceDiagram
     participant VAL as DatabaseConnector.validate_sql()
     participant EXEC as DuckDB / Databricks SQL
 
-    NODE->>LLM: Generate read-only SELECT for user question
+    NODE->>LLM: Generate read-only SELECT using schema + conversation history
     LLM-->>NODE: Candidate SQL query
     NODE->>VAL: Strip fences/comments & inspect syntax
     alt Contains DML/DDL or raw_iot_telemetry or multiple statements
@@ -188,16 +188,16 @@ sequenceDiagram
     participant CFG as Settings (MODE switch)
 
     alt Local Claude-style Web UI Channel
-        WEB->>AG: POST /api/chat (question)
+        WEB->>AG: POST /api/chat (question + conversationHistory)
         AG->>CFG: Check MODE (LOCAL vs DATABRICKS)
         CFG-->>AG: Route to DuckDB/LocalVec OR Databricks SQL/Vector Search
         AG-->>CARDS: build_adaptive_card(state)
-        CARDS-->>WEB: Answer + SQL/RAG/Card drawers rendered in browser
+        CARDS-->>WEB: Answer + SQL/RAG/Card drawers + updated turn memory
     else Microsoft Teams Channel
         TEAMS->>BOT: POST /api/messages (Bot Framework Activity)
-        BOT->>BOT: Strip mention tags from activity.text
-        BOT->>AG: arun(cleaned_question)
-        AG-->>BOT: AgentState
+        BOT->>BOT: Strip mention tags & load thread history
+        BOT->>AG: arun(cleaned_question, history)
+        AG-->>BOT: AgentState (update thread memory)
         BOT->>CARDS: build_adaptive_card() + build_plain_text_fallback()
         CARDS-->>TEAMS: Adaptive Card v1.5 attachment + fallback text
     end
@@ -209,49 +209,41 @@ sequenceDiagram
 
 1. **Startup Initialization (`lifespan` in `backend/main.py`):**
    - Calls `reload_settings()` so edits to `.env` take effect cleanly on startup.
-   - In `MODE=LOCAL`, ensures `data/prod_iot.duckdb` exists (invoking `prepare_database()` if absent) and indexes `data/runbooks/*.md` into the local vector store via `RunbookRetriever.ingest_runbooks()`.
-2. **Intent Classification (`_route_intent_node` in `backend/agent.py`):**
-   - Uses the configured LLM (`openai/gpt-oss-120b` on Groq in Option B, or deterministic heuristics if offline) to classify every incoming question into one of three branches:
-     - `SQL_ONLY`: Pure telemetry aggregations, counts, rankings, or data quality audits.
-     - `RAG_ONLY`: Pure runbook/SLA/remediation lookups (e.g., *"How do we troubleshoot `ERR_THERMAL_RUNAWAY`?"*).
-     - `HYBRID`: Queries needing live database evidence **plus** operational remediation steps (e.g., *"What anomalies are affecting `CUST-101` and how do we resolve them?"*).
+   - In `MODE=LOCAL`, ensures `data/prod_iot.duckdb` exists with the Smart Home schema (invoking `prepare_database()` if absent or stale) and indexes `data/runbooks/*.md` via `RunbookRetriever.ingest_runbooks()`.
+2. **History-Aware Intent Classification (`_route_intent_node` in `backend/agent.py`):**
+   - Incorporates prior turns from `state["history"]` and classifies questions into `SQL_ONLY`, `RAG_ONLY`, or `HYBRID`.
 3. **Governed Text-to-SQL & Self-Correction (`_text_to_sql_node` + `DatabaseConnector`):**
-   - Injects the schema of `v_customer_iot_health` via `get_schema_prompt()`.
-   - Validates generated SQL through `DatabaseConnector.validate_sql()` (blocking DML/DDL and `raw_iot_telemetry`, enforcing `LIMIT 100`).
-   - If validation or DuckDB/Databricks SQL execution raises an error, performs **1 self-correction pass** feeding the error message back to the LLM.
+   - Injects the Smart Home `v_customer_iot_health` schema and recent conversation turns (resolving follow-ups like *"only smart locks for that customer"*).
+   - Validates SQL through `DatabaseConnector.validate_sql()` (blocking DML/DDL, multi-statement `;`, and `raw_iot_telemetry`, enforcing `LIMIT 100`) with **1 self-correction pass** on error.
 4. **Query-Augmented Semantic Retrieval (`_runbook_rag_node` + `RunbookRetriever`):**
-   - Extracts distinct non-`NONE` `anomaly_code` values returned by the SQL step (in `HYBRID` mode) and appends them to the user's question before querying `RunbookRetriever.retrieve(..., top_k=3)`.
-   - This bridges structured telemetry facts (`ERR_POWER_SURGE`, `ERR_THERMAL_RUNAWAY`, `DQ_NEGATIVE_RPM`) directly to their matching runbook remediation sections.
+   - Appends distinct non-`NONE` `anomaly_code` values returned by SQL (e.g., `ERR_FIRMWARE_REGRESSION`, `ERR_POWER_OVERLOAD`, `ERR_BATTERY_CRITICAL`, `DQ_SENSOR_SPIKE_TEMP`) to retrieve the top-3 matching runbook remediation sections.
 5. **Grounded Synthesis & Multi-Channel Formatting (`_synthesize_node` + `adaptive_cards.py`):**
-   - Computes `status_severity` (`CRITICAL`, `WARNING`, `HEALTHY`, or `INFO`) deterministically from the returned telemetry rows (`health_status` and `anomaly_code`).
-   - Synthesizes a concise, grounded Markdown report citing only observed metrics and retrieved runbook procedures.
-   - Packages the output into a **Microsoft Teams Adaptive Card v1.5** (`build_adaptive_card()`) with a severity banner, `FactSet`, 5-row `Table` preview, runbook citations, and a collapsible SQL toggle (`Action.ToggleVisibility`), plus a plain-text Markdown fallback (`build_plain_text_fallback()`).
+   - Computes `status_severity` deterministically (`CRITICAL` for `ERR_FIRMWARE_REGRESSION`, `ERR_POWER_OVERLOAD`, `ERR_THERMAL_HVAC_FAULT`, and `SMART_LOCK` `ERR_BATTERY_CRITICAL`; `WARNING` for non-lock battery warnings, mesh drops, and `DQ_*` alerts; else `HEALTHY`/`INFO`).
+   - Synthesizes a grounded Markdown response and generates a **Microsoft Teams Adaptive Card v1.5** plus plain-text fallback.
 
 ---
 
 ## 3. Core Concepts Demonstrated
 
 ### 3.1 Hybrid RAG (Structured Text-to-SQL + Unstructured Vector Search)
-Pure vector RAG cannot count rows, compute customer failure rankings, or inspect live telemetry averages; pure Text-to-SQL cannot explain why a VFD tripped or what the 15-minute SLA escalation path is. Combining them in a directed graph lets **SQL findings dynamically steer vector retrieval**, ensuring runbook answers match the exact failure codes currently occurring in production.
+Pure vector RAG cannot count affected devices across 10,000 rows or compare average latency across firmware cohorts (`v2.1.5` vs `v2.2.0-rc1`); pure Text-to-SQL cannot prescribe `ota-ctl rollback` commands or 10-minute Senior Living safety escalation tiers. Combining them in a directed graph lets **SQL findings dynamically steer vector retrieval**.
 
-### 3.2 Agentic State Machines & Self-Correcting SQL (`LangGraph`)
-`backend/agent.py` models the workflow explicitly via `langgraph.graph.StateGraph(AgentState)` with conditional routing edges and bounded self-correction:
-- Conditional routing avoids unnecessary database calls on `RAG_ONLY` questions and avoids unnecessary vector lookups on `SQL_ONLY` queries.
-- A single self-correction retry on `SQLValidationError` or SQL syntax errors demonstrates resilient tool use without infinite loops.
+### 3.2 Agentic State Machines, Multi-Turn Memory & Self-Correcting SQL (`LangGraph`)
+`backend/agent.py` uses `langgraph.graph.StateGraph(AgentState)` with conditional edges, bounded 1-pass SQL self-correction, and sliding-window conversation memory (`history`, capped at 10 messages) across both the Claude-style Web UI and Microsoft Teams threads.
 
-### 3.3 Data Governance, Column Masking, & Defense-in-Depth SQL Guardrails
-In `data/prepare_iot_data.py`, raw telemetry is stored in `raw_iot_telemetry`, which includes a sensitive `internal_device_secret` column. Analysts and LLMs never query that table directly:
-- **Governed View (`v_customer_iot_health`):** Excludes `internal_device_secret`, computes derived engineering metrics (`temp_delta_k`, `estimated_power_w`, `strain_index`), and classifies rows into `anomaly_code`, `anomaly_category` (`NORMAL`, `MECHANICAL_FAILURE`, `DATA_QUALITY_ANOMALY`), and `health_status` (`HEALTHY`, `WARNING`, `CRITICAL`, `DATA_QUALITY_ALERT`)—mirroring **Databricks Unity Catalog** view governance.
-- **Read-Only Validator (`DatabaseConnector.validate_sql()`):** Strips code fences and comments, blocks multiple statements (`;`), enforces leading `SELECT`/`WITH`, blocks DML/DDL keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `ATTACH`, `PRAGMA`, etc.), explicitly blocks `raw_iot_telemetry`, and appends `LIMIT 100` when omitted. Plus, local DuckDB connections open with `read_only=True`.
+### 3.3 Privacy Governance, Column Masking, & Defense-in-Depth SQL Guardrails
+`raw_iot_telemetry` stores homeowner PII and security secrets (`wifi_psk_hash`, `homeowner_email`). Three layers protect that data:
+1. **Governed View (`v_customer_iot_health`):** Masks `wifi_psk_hash` and `homeowner_email`, computes derived metrics (`estimated_daily_kwh`, `connectivity_score`), and classifies rows into `anomaly_code`, `anomaly_category` (`FIRMWARE_INCIDENT`, `DEVICE_FAILURE`, `DATA_QUALITY_ANOMALY`, `NORMAL`), and `health_status`—mirroring **Databricks Unity Catalog**.
+2. **Read-Only SQL Validator (`DatabaseConnector.validate_sql()`):** Blocks DML/DDL, multi-statement injection (`;`), and direct `raw_iot_telemetry` queries, and appends `LIMIT 100`.
+3. **Read-Only Engine Mode:** DuckDB connections open with `read_only=True`.
 
-### 3.4 Data Quality Anomaly Detection Alongside Physical Failures
-Rather than treating all anomalous telemetry identically, `enrich_telemetry()` and `v_customer_iot_health` distinguish **physical machine failures** (from the AI4I 2020 Predictive Maintenance standard: `ERR_THERMAL_RUNAWAY`, `ERR_POWER_SURGE`, `ERR_TOOL_DEGRADATION`, `ERR_OVERSTRAIN_LIMIT`, `ERR_RANDOM_FAULT`) from **sensor/pipeline data quality anomalies** (`DQ_NEGATIVE_RPM`, `DQ_SENSOR_DRIFT_TEMP`, `DQ_MISSING_TORQUE`). This teaches reliable KPI filtering (e.g., quarantining `DQ_*` payloads before computing OEE).
+### 3.4 Realistic Smart Home Failure Modes vs Data Quality Anomalies
+Separates **OTA firmware regressions** (`ERR_FIRMWARE_REGRESSION` on `v2.2.0-rc1`) and **physical device failures** (`ERR_POWER_OVERLOAD`, `ERR_THERMAL_HVAC_FAULT`, `ERR_BATTERY_CRITICAL`, `ERR_MESH_SIGNAL_DROP`) from **sensor/pipeline data quality anomalies** (`DQ_IMPOSSIBLE_BATTERY`, `DQ_SENSOR_SPIKE_TEMP`, `DQ_MISSING_POWER`) so corrupted payloads can be quarantined before distorting energy billing or safety dispatches.
 
 ### 3.5 Structure-Aware Markdown Chunking & Metadata Extraction
-`RunbookRetriever.chunk_markdown()` splits Markdown runbooks semantically along `##` and `###` boundaries rather than arbitrary fixed character windows, preserving complete trigger/root-cause/remediation procedures per chunk and automatically extracting `ERR_*` / `DQ_*` codes into chunk metadata.
+`RunbookRetriever.chunk_markdown()` splits Markdown runbooks semantically along `##` and `###` boundaries and extracts `ERR_*` / `DQ_*` codes into chunk metadata, achieving **100% Hit@3 recall** across all 8 anomaly codes in automated tests.
 
 ### 3.6 Provider-Agnostic Dual-Mode Architecture (`MODE=LOCAL` vs `MODE=DATABRICKS`)
-`backend/config.py` encapsulates environment switching behind clean properties (`is_local`, `llm_base_url`, `llm_api_key`, `llm_model`, `governed_view_name`):
 
 | Layer | `MODE=LOCAL` (Prototype / Option B) | `MODE=DATABRICKS` (Enterprise Production) |
 | :--- | :--- | :--- |
@@ -259,13 +251,9 @@ Rather than treating all anomalous telemetry identically, `enrich_telemetry()` a
 | **Governed Analytics DB** | Local DuckDB (`data/prod_iot.duckdb` $\rightarrow$ `v_customer_iot_health`) | Databricks SQL Warehouse REST API (`/api/2.0/sql/statements` $\rightarrow$ Unity Catalog view) |
 | **Vector Store** | Local ChromaDB / `LocalPersistentVectorStore` (`data/chroma_db/`) | Databricks Mosaic AI Vector Search REST API (`/api/2.0/vector-search/indexes/.../query`) |
 
-### 3.7 Graceful Degradation & Hardware-Resilient Engineering
-- **Multi-Model & Offline Fallbacks:** `_call_llm()` automatically falls back from `OLLAMA_MODEL` to `OLLAMA_FALLBACK_MODEL` on `404`/`429`/rate-limit/model errors, strips `<think>...</think>` tags from reasoning models, detects placeholder API keys via `_has_usable_llm_credentials()`, and falls back to deterministic SQL generation/synthesis when no LLM endpoint is reachable.
-- **Native Binary Safety Probing (`_probe_native_runtime()`):** On older x86_64 Windows CPUs (such as Intel Core i5-5200U Broadwell) where `torch` DLLs or `chromadb` Rust/hnswlib native bindings can raise access violations (`0xC0000005`), `RunbookRetriever` probes both libraries in isolated subprocesses first and transparently degrades to `OfflineHashEmbeddingFunction` + `LocalPersistentVectorStore` (`data/chroma_db/runbooks_vectors.json` with NumPy cosine search) without crashing the FastAPI process.
-
-### 3.8 Multi-Channel Presentation (Teams Adaptive Cards v1.5 & Claude-Style Web UI)
-- **Microsoft Teams Channel (`backend/adaptive_cards.py` & `POST /api/messages`):** Formats replies as rich Adaptive Card v1.5 JSON (severity-colored header, `FactSet`, top-5-row `Table`, runbook citations, and `Action.ToggleVisibility` SQL inspector) wrapped inside `botbuilder-core` `ActivityHandler`.
-- **Browser Test Channel (`backend/static/index.html` & `GET /`):** Provides a Claude-inspired chat UI with starter prompt chips, Markdown table/code rendering, live `/health` status, and collapsible drawers for inspecting the executed SQL, raw telemetry table, runbook citations, and Teams Adaptive Card JSON.
+### 3.7 Graceful Degradation, Hardware Resilience & Automated Evaluation
+- **Multi-Model & Offline Fallbacks:** Automatic `404`/`429` fallback (`openai/gpt-oss-120b` $\rightarrow$ `qwen/qwen3.8-27b` $\rightarrow$ deterministic fallback), `<think>` tag stripping, placeholder key detection, and subprocess native probing (`_probe_native_runtime()` $\rightarrow$ `LocalPersistentVectorStore`).
+- **Automated Evaluation Suite (`tests/test_evaluation.py`):** `pytest` benchmark validating PII masking, SQL injection blocking, 9/9 Intent Routing accuracy, 8/8 RAG `Hit@3` recall, multi-turn memory inheritance, Adaptive Card v1.5 structure, and FastAPI endpoint contracts.
 
 ---
 
@@ -274,17 +262,18 @@ Rather than treating all anomalous telemetry identically, `enrich_telemetry()` a
 | File | Key Symbols & Responsibilities |
 | :--- | :--- |
 | [backend/config.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/config.py) | `Settings`, `get_settings()`, `reload_settings()` — `.env` loader switching LLM endpoints, credentials, and governed view names by `MODE`. |
-| [data/prepare_iot_data.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/data/prepare_iot_data.py) | `prepare_database()`, `enrich_telemetry()`, `GOVERNED_VIEW_SQL` — Loads AI4I 2020 (HF `datasets` with deterministic 10,000-row fallback), enriches customers/DQ faults, creates `raw_iot_telemetry` and `v_customer_iot_health`. |
-| [data/runbooks/iot_errors.md](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/data/runbooks/iot_errors.md) | Operational troubleshooting guide covering 5 `ERR_*` failure modes, 3 `DQ_*` telemetry anomalies, and SLA escalation tiers. |
+| [data/prepare_iot_data.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/data/prepare_iot_data.py) | `generate_smart_home_telemetry()`, `prepare_database()`, `GOVERNED_VIEW_SQL` — Generates 10,000-row Smart Home IoT fleet DB, OTA `v2.2.0-rc1` regression cohort, masked PII columns, and `v_customer_iot_health`. |
+| [data/runbooks/iot_errors.md](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/data/runbooks/iot_errors.md) | Smart Home operations guide covering OTA rollback (`ERR_FIRMWARE_REGRESSION`), 4 device failures, 3 DQ anomalies, and Tier-1 / Senior Living SLAs. |
 | [backend/db_connector.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/db_connector.py) | `SQLValidationError`, `DatabaseConnector` (`validate_sql()`, `execute_query()`, `get_schema_prompt()`) — Read-only SQL guardrails + DuckDB / Databricks SQL Warehouse executor. |
 | [backend/rag_retriever.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/rag_retriever.py) | `RunbookRetriever`, `OfflineHashEmbeddingFunction`, `LocalPersistentVectorStore`, `_probe_native_runtime()` — Markdown chunking, safe native probing, ChromaDB / NumPy JSON / Databricks Vector Search retrieval. |
-| [backend/agent.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/agent.py) | `AgentState`, `HybridRAGAgent`, `_has_usable_llm_credentials()` — 4-node LangGraph router, Text-to-SQL with self-correction, Hybrid RAG augmentation, and grounded synthesis. |
+| [backend/agent.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/agent.py) | `AgentState`, `HybridRAGAgent`, `_format_history()`, `_has_usable_llm_credentials()` — 4-node LangGraph router, multi-turn conversation memory, Text-to-SQL with self-correction, Hybrid RAG augmentation, and grounded synthesis. |
 | [backend/adaptive_cards.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/adaptive_cards.py) | `build_adaptive_card()`, `build_plain_text_fallback()` — Adaptive Card v1.5 generator and plain-text Markdown formatter. |
-| [backend/main.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/main.py) | `app`, `ProductionDataBot`, `lifespan()`, `GET /`, `GET /health`, `POST /api/chat`, `POST /api/messages` — FastAPI server & Bot Framework adapter. |
-| [backend/static/index.html](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/static/index.html) | Self-contained Claude-style chat frontend with Markdown/table rendering and SQL/RAG/Card inspection drawers. |
-| [teams_manifest/manifest.json](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/teams_manifest/manifest.json) | Microsoft Teams App Manifest v1.16 with `personal`, `team`, and `groupChat` bot scopes and starter command prompts. |
-| [.env.example](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/.env.example) / [.env](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/.env) | Environment configuration (Option B primary Groq OpenAI-compatible endpoint + Option A offline Ollama backup + Databricks production template). |
+| [backend/main.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/main.py) | `app`, `ProductionDataBot`, `lifespan()`, `GET /`, `GET /health`, `POST /api/chat`, `POST /api/messages` — FastAPI server & multi-turn Bot Framework adapter. |
+| [backend/static/index.html](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/backend/static/index.html) | Self-contained Claude-style chat frontend with multi-turn memory, Markdown/table rendering, and SQL/RAG/Card inspection drawers. |
+| [tests/test_evaluation.py](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/tests/test_evaluation.py) | Automated `pytest` suite covering privacy governance, SQL guardrails, intent routing, RAG Hit@3 recall, multi-turn memory, Adaptive Cards, and FastAPI endpoints. |
+| [DEMO_GUIDE.md](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/DEMO_GUIDE.md) | 5-minute live demo script and viva Q&A guide. |
 | [README.md](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/README.md) | Cross-platform (Windows, macOS, Linux) installation, `.env` configuration, usage, and troubleshooting guide. |
+| [teams_manifest/manifest.json](file:///g:/Work/GenAI_IIT_Bombay/Final%20Project/teams_manifest/manifest.json) | Microsoft Teams App Manifest v1.16 with `personal`, `team`, and `groupChat` scopes and Smart Home starter prompts. |
 
 ---
 
@@ -293,8 +282,8 @@ Rather than treating all anomalous telemetry identically, `enrich_telemetry()` a
 | Date | Modification | Files Affected | Summary & Concepts Updated |
 | :--- | :--- | :--- | :--- |
 | **2026-11-21** | **Milestones 1–4 Initial Scaffold** | `PROJECT_SPEC.md`, `.gitignore`, `.env.example`, `requirements.txt`, `data/prepare_iot_data.py`, `data/runbooks/iot_errors.md`, `backend/{__init__,config,db_connector,rag_retriever,agent,adaptive_cards,main}.py`, `teams_manifest/manifest.json` | Built full dual-mode Hybrid RAG architecture: DuckDB `v_customer_iot_health` governance, read-only SQL validator, ChromaDB Markdown chunking, 4-node LangGraph workflow, Teams Adaptive Cards v1.5, FastAPI + Bot Framework endpoints, and Teams manifest. |
-| **2026-11-21** | **Option B Laptop Tuning & Runtime Hardening** | `.env`, `.env.example`, `requirements.txt`, `backend/config.py`, `backend/agent.py`, `backend/rag_retriever.py` | Installed Python 3.11.9 + `.venv` (CPU PyTorch), switched primary `MODE=LOCAL` LLM to cloud OpenAI-compatible Groq endpoint to match i5-5200U hardware, added placeholder API key guard + `429`/`400`/`404` fallback, pinned `chromadb<1.0.0`, and added `_probe_native_runtime()` + `LocalPersistentVectorStore` fallback to prevent native Windows/CPU crashes. Built `data/prod_iot.duckdb` (10,000 rows) and indexed 13 runbook chunks. |
-| **2026-11-22** | **Claude-Style Chat UI & Active Groq Model Alignment** | `backend/static/index.html`, `backend/main.py`, `.env`, `.env.example`, `backend/config.py`, `backend/agent.py` | Created interactive Claude-style chat frontend (`GET /`) with Markdown/table rendering and collapsible SQL, RAG, and Adaptive Card drawers; added `reload_settings()` in FastAPI `lifespan`; updated Groq defaults to active models (`openai/gpt-oss-120b` primary, `qwen/qwen3.8-27b` fallback) and added `<think>` block stripping in `_call_llm()`. |
-| **2026-11-22** | **Living Flow & Concepts Documentation** | `PROJECT_FLOW_AND_CONCEPTS.md`, `PROJECT_SPEC.md` | Documented end-to-end architecture diagrams, core GenAI/data engineering concepts, module map, and modification log. |
-| **2026-11-22** | **Mermaid Sequence Diagrams & Rendered SVG Previews** | `PROJECT_FLOW_AND_CONCEPTS.md`, `PROJECT_SPEC.md`, `docs/diagrams/*.svg` | Added 4 parser-safe Mermaid `sequenceDiagram` flows (Startup/Ingestion, Hybrid Query, SQL Guardrails/Self-Correction, Multi-Channel/Dual-Mode) plus the architecture flowchart, and pre-rendered crisp SVG images locally in `docs/diagrams/` for instant Markdown preview rendering. |
-| **2026-11-24** | **Cross-Platform `README.md` & GitHub Push** | `README.md`, `PROJECT_FLOW_AND_CONCEPTS.md`, `PROJECT_SPEC.md` | Added full Windows/macOS/Linux setup, `.env` mode templates (Groq Option B, Ollama Option A, Databricks), CLI/Web UI testing instructions, Teams sideloading steps, and troubleshooting guide; pushed repository to `https://github.com/kramis-1/prod-bot-iot`. |
+| **2026-11-21** | **Option B Laptop Tuning & Runtime Hardening** | `.env`, `.env.example`, `requirements.txt`, `backend/config.py`, `backend/agent.py`, `backend/rag_retriever.py` | Installed Python 3.11.9 + `.venv` (CPU PyTorch), switched primary `MODE=LOCAL` LLM to cloud OpenAI-compatible Groq endpoint, added placeholder API key guard + `429`/`400`/`404` fallback, pinned `chromadb<1.0.0`, and added `_probe_native_runtime()` + `LocalPersistentVectorStore` fallback. |
+| **2026-11-22** | **Claude-Style Chat UI & Active Groq Model Alignment** | `backend/static/index.html`, `backend/main.py`, `.env`, `.env.example`, `backend/config.py`, `backend/agent.py` | Created interactive Claude-style chat frontend (`GET /`) with Markdown/table rendering and collapsible SQL, RAG, and Adaptive Card drawers; added `reload_settings()` in FastAPI `lifespan`; updated Groq defaults to `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` and added `<think>` block stripping. |
+| **2026-11-22** | **Living Flow Documentation & Pre-Rendered Mermaid SVGs** | `PROJECT_FLOW_AND_CONCEPTS.md`, `PROJECT_SPEC.md`, `docs/diagrams/*.svg` | Documented end-to-end architecture, core concepts, 4 Mermaid `sequenceDiagram` flows, and rendered local SVG previews. |
+| **2026-11-24** | **Cross-Platform `README.md` & GitHub Push** | `README.md`, `PROJECT_FLOW_AND_CONCEPTS.md`, `PROJECT_SPEC.md` | Added full Windows/macOS/Linux setup and usage guide; pushed repository to `https://github.com/kramis-1/prod-bot-iot`. |
+| **2026-11-24** | **Smart Home IoT Fleet Overhaul & Submission Polish** | `data/prepare_iot_data.py`, `data/runbooks/iot_errors.md`, `backend/{db_connector,agent,main,adaptive_cards}.py`, `backend/static/index.html`, `teams_manifest/manifest.json`, `tests/test_evaluation.py`, `DEMO_GUIDE.md`, `README.md`, `PROJECT_SPEC.md`, `PROJECT_FLOW_AND_CONCEPTS.md`, `docs/diagrams/*.svg` | Overhauled domain to 10,000-row Smart Home IoT Fleet Telemetry (`SMART_THERMOSTAT`, `SMART_LOCK`, `SMART_PLUG`, `AIR_QUALITY_SENSOR`, `SECURITY_CAMERA`, `ZIGBEE_HUB`), added OTA `v2.2.0-rc1` firmware regression scenario & rollback runbook, masked homeowner PII (`wifi_psk_hash`, `homeowner_email`), added multi-turn conversation memory across Web UI & Teams, built automated `pytest` Hybrid RAG evaluation suite, created `DEMO_GUIDE.md`, and re-rendered SVG diagrams. |

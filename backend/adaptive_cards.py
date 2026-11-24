@@ -124,7 +124,7 @@ def build_adaptive_card(state: Dict[str, Any], mode: str = "LOCAL") -> Dict[str,
                             "items": [
                                 {
                                     "type": "TextBlock",
-                                    "text": "Production IoT Analysis Bot",
+                                    "text": "Smart Home IoT Fleet Analyst",
                                     "weight": "Bolder",
                                     "size": "Medium",
                                     "wrap": True,

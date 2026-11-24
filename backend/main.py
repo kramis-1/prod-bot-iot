@@ -35,6 +35,10 @@ class ChatRequest(BaseModel):
     """Request payload for the local /api/chat test endpoint."""
 
     question: str = Field(..., min_length=1, description="Natural-language analytics question.")
+    history: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="Optional prior conversation turns ({role, content}) for multi-turn memory.",
+    )
 
 
 class ChatResponse(BaseModel):
@@ -55,18 +59,35 @@ class ProductionDataBot(ActivityHandler):
 
     def __init__(self, agent: HybridRAGAgent) -> None:
         self.agent = agent
+        self._conversations: Dict[str, List[Dict[str, str]]] = {}
 
     async def on_message_activity(self, turn_context: TurnContext) -> None:
         raw_text = turn_context.activity.text or ""
         cleaned_question = MENTION_RE.sub("", raw_text).strip()
         if not cleaned_question:
             await turn_context.send_activity(
-                "Please enter a production IoT question, e.g., "
-                "'What anomalies are affecting CUST-101 and how do we fix them?'"
+                "Please enter a Smart Home IoT question, e.g., "
+                "'Is firmware v2.2.0-rc1 causing anomalies and how do we roll it back?'"
             )
             return
 
-        state = await self.agent.arun(cleaned_question)
+        conv_id = (
+            turn_context.activity.conversation.id
+            if turn_context.activity.conversation and turn_context.activity.conversation.id
+            else "default"
+        )
+        history = self._conversations.get(conv_id, [])
+        state = await self.agent.arun(cleaned_question, history=history)
+
+        updated = (
+            history
+            + [
+                {"role": "user", "content": cleaned_question},
+                {"role": "assistant", "content": (state.get("final_answer") or "")[:600]},
+            ]
+        )[-10:]
+        self._conversations[conv_id] = updated
+
         card_json = build_adaptive_card(state, mode=self.agent.settings.mode)
         fallback_text = build_plain_text_fallback(state)
 
@@ -87,9 +108,9 @@ class ProductionDataBot(ActivityHandler):
         for member in members_added:
             if member.id != recipient_id:
                 await turn_context.send_activity(
-                    "Connected to the **Production IoT Hybrid RAG Bot**. "
-                    "Ask about machine failures, customer anomalies (e.g. `CUST-101`), "
-                    "data quality alerts, or troubleshooting runbooks."
+                    "Connected to the **Smart Home IoT Fleet Hybrid RAG Bot**. "
+                    "Ask about OTA firmware `v2.2.0-rc1` regressions, `SMART_LOCK` critical batteries, "
+                    "community anomalies (e.g., `CUST-101` or `CUST-103`), data quality alerts, or runbooks."
                 )
 
 
@@ -193,7 +214,7 @@ async def chat_endpoint(payload: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     agent, _, _ = _get_runtime_components()
-    state = await agent.arun(question)
+    state = await agent.arun(question, history=payload.history[-10:])
     card = build_adaptive_card(state, mode=agent.settings.mode)
 
     return ChatResponse(

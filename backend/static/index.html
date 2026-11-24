@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Prod IoT Analyst — Hybrid RAG Assistant</title>
+  <title>Smart Home IoT Analyst — Hybrid RAG Assistant</title>
   <style>
     :root {
       --bg-canvas: #faf9f5;
@@ -640,37 +640,37 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="brand-mark">P</div>
+        <div class="brand-mark">S</div>
         <div>
-          <div class="brand-title">Prod IoT Analyst</div>
-          <div class="brand-sub">Hybrid RAG · Teams Bot UI</div>
+          <div class="brand-title">Smart Home IoT Analyst</div>
+          <div class="brand-sub">Hybrid RAG · Fleet Ops UI</div>
         </div>
       </div>
 
       <button class="new-chat-btn" id="newChatBtn" type="button">+ New Chat</button>
 
       <div>
-        <div class="sidebar-section-label">Starter Prompts</div>
+        <div class="sidebar-section-label">Smart Home Prompts</div>
         <div class="prompt-list">
-          <button class="prompt-chip" data-prompt="What anomalies are affecting CUST-101 and how do we resolve them?">
-            Check CUST-101 anomalies and remediation steps
+          <button class="prompt-chip" data-prompt="Is firmware v2.2.0-rc1 causing latency or reboot anomalies, and how do we roll it back?">
+            OTA v2.2.0-rc1 regression &amp; rollback steps
             <div><span class="prompt-tag">HYBRID</span></div>
           </button>
-          <button class="prompt-chip" data-prompt="Which customers have the highest CRITICAL mechanical failures?">
-            Top customers with CRITICAL failures
+          <button class="prompt-chip" data-prompt="What anomalies are affecting CUST-101 and how do we resolve them?">
+            Check CUST-101 (Skyline) anomalies &amp; fixes
+            <div><span class="prompt-tag">HYBRID</span></div>
+          </button>
+          <button class="prompt-chip" data-prompt="Find SMART_LOCK devices with critical battery across all communities">
+            SMART_LOCK critical battery lockout risks
             <div><span class="prompt-tag">SQL_ONLY</span></div>
           </button>
-          <button class="prompt-chip" data-prompt="Show active data quality alerts across all plants">
-            List data quality alerts (DQ_*)
+          <button class="prompt-chip" data-prompt="Show active smart home data quality alerts across all regions">
+            Audit data quality alerts (DQ_*)
             <div><span class="prompt-tag">SQL_ONLY</span></div>
           </button>
-          <button class="prompt-chip" data-prompt="How do we troubleshoot ERR_THERMAL_RUNAWAY and what is the SLA?">
-            Runbook & SLA for ERR_THERMAL_RUNAWAY
+          <button class="prompt-chip" data-prompt="How do we remediate ERR_POWER_OVERLOAD and what is the SLA for Oakridge Senior Living?">
+            Runbook &amp; Senior Living SLA for power overload
             <div><span class="prompt-tag">RAG_ONLY</span></div>
-          </button>
-          <button class="prompt-chip" data-prompt="Summarize production anomalies by plant region">
-            Regional anomaly breakdown
-            <div><span class="prompt-tag">SQL_ONLY</span></div>
           </button>
         </div>
       </div>
@@ -699,7 +699,8 @@
       <header class="topbar">
         <div class="topbar-left">
           <button class="mobile-menu-btn" id="mobileMenuBtn" type="button">Menu</button>
-          <span>Production Telemetry &amp; Runbook Assistant</span>
+          <span>Smart Home IoT Fleet &amp; Runbook Assistant</span>
+          <span class="badge badge-neutral" id="memoryBadge">Memory: 0 turns</span>
         </div>
         <div class="topbar-links">
           <a href="/health" target="_blank">/health</a>
@@ -710,28 +711,28 @@
       <div class="chat-scroll" id="chatScroll">
         <div class="chat-container" id="chatContainer">
           <section class="welcome" id="welcomeScreen">
-            <div class="welcome-emblem">P</div>
-            <h1>How can I help inspect production today?</h1>
+            <div class="welcome-emblem">S</div>
+            <h1>Inspect your Smart Home IoT fleet</h1>
             <p>
-              Ask natural-language questions over governed DuckDB telemetry (<code>v_customer_iot_health</code>)
-              combined with your operational troubleshooting runbooks.
+              Ask multi-turn questions over governed DuckDB telemetry (<code>v_customer_iot_health</code> —
+              Smart Thermostats, Locks, Plugs, Cameras, Air Sensors &amp; Zigbee Hubs) paired with operational runbooks.
             </p>
             <div class="welcome-grid">
+              <div class="welcome-card" data-prompt="Is firmware v2.2.0-rc1 causing latency or reboot anomalies, and how do we roll it back?">
+                <div class="welcome-card-title">OTA Firmware v2.2.0-rc1 Incident</div>
+                <div class="welcome-card-desc">Detect canary latency/reboot regressions and retrieve exact rollback commands.</div>
+              </div>
               <div class="welcome-card" data-prompt="What anomalies are affecting CUST-101 and how do we resolve them?">
-                <div class="welcome-card-title">Customer Root-Cause &amp; Fix</div>
-                <div class="welcome-card-desc">Query CUST-101 failures in DuckDB and pull exact runbook actions.</div>
+                <div class="welcome-card-title">Community Triage &amp; Follow-Ups</div>
+                <div class="welcome-card-desc">Inspect Skyline Smart Apartments (CUST-101), then ask follow-up filters like &ldquo;only smart locks&rdquo;.</div>
               </div>
-              <div class="welcome-card" data-prompt="Which customers have the highest CRITICAL mechanical failures?">
-                <div class="welcome-card-title">Fleet Reliability Ranking</div>
-                <div class="welcome-card-desc">Aggregate CRITICAL thermal, power, and overstrain trips by customer.</div>
+              <div class="welcome-card" data-prompt="Show active smart home data quality alerts across all regions">
+                <div class="welcome-card-title">Telemetry Data Quality Audit</div>
+                <div class="welcome-card-desc">Catch impossible batteries (&gt;100%), Fahrenheit/Celsius temp spikes, and null power reads.</div>
               </div>
-              <div class="welcome-card" data-prompt="Show active data quality alerts across all plants">
-                <div class="welcome-card-title">Data Quality Audit</div>
-                <div class="welcome-card-desc">Inspect DQ_NEGATIVE_RPM, DQ_SENSOR_DRIFT_TEMP, and null torque events.</div>
-              </div>
-              <div class="welcome-card" data-prompt="How do we troubleshoot ERR_POWER_SURGE and what is the SLA?">
-                <div class="welcome-card-title">Runbook &amp; SLA Lookup</div>
-                <div class="welcome-card-desc">Retrieve VFD triage procedures and Tier-1 escalation timelines.</div>
+              <div class="welcome-card" data-prompt="How do we remediate ERR_POWER_OVERLOAD and what is the SLA for Oakridge Senior Living?">
+                <div class="welcome-card-title">Safety Runbook &amp; SLA Escalation</div>
+                <div class="welcome-card-desc">Retrieve remote relay cutoff commands and 10-min Senior Living safety protocols.</div>
               </div>
             </div>
           </section>
@@ -743,7 +744,7 @@
           <textarea
             id="promptInput"
             rows="1"
-            placeholder="Ask about CUST-101 anomalies, failure counts, data quality alerts, or runbook steps..."
+            placeholder="Ask about firmware v2.2.0-rc1, CUST-101, SMART_LOCK batteries, or follow up on your last question..."
           ></textarea>
           <button id="sendBtn" type="submit" aria-label="Send message">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -767,6 +768,13 @@
     const promptInput = document.getElementById("promptInput");
     const sendBtn = document.getElementById("sendBtn");
     const sidebar = document.getElementById("sidebar");
+    const memoryBadge = document.getElementById("memoryBadge");
+    let conversationHistory = [];
+
+    function updateMemoryBadge() {
+      const turns = Math.floor(conversationHistory.length / 2);
+      memoryBadge.textContent = `Memory: ${turns} turn${turns === 1 ? "" : "s"}`;
+    }
 
     function escapeHtml(str) {
       return String(str ?? "")
@@ -1090,7 +1098,10 @@
         const resp = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({
+            question,
+            history: conversationHistory.slice(-10),
+          }),
         });
         const payload = await resp.json();
         thinkingRow.remove();
@@ -1104,6 +1115,13 @@
           });
         } else {
           appendAssistantResponse(payload);
+          const assistantSummary = (payload.answer || "").slice(0, 600);
+          conversationHistory.push({ role: "user", content: question });
+          conversationHistory.push({ role: "assistant", content: assistantSummary });
+          if (conversationHistory.length > 10) {
+            conversationHistory = conversationHistory.slice(-10);
+          }
+          updateMemoryBadge();
         }
       } catch (err) {
         thinkingRow.remove();
@@ -1156,6 +1174,8 @@
       for (const node of nodes) {
         if (node !== welcomeScreen) node.remove();
       }
+      conversationHistory = [];
+      updateMemoryBadge();
       if (welcomeScreen) welcomeScreen.style.display = "block";
       sidebar.classList.remove("open");
       promptInput.focus();

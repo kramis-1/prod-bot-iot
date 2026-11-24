@@ -1,4 +1,9 @@
-"""LangGraph Hybrid RAG Agent combining Text-to-SQL and Runbook Retrieval."""
+"""LangGraph Hybrid RAG Agent for Smart Home IoT Fleet Telemetry & Runbooks.
+
+Supports multi-turn conversation memory, conditional routing across SQL_ONLY /
+RAG_ONLY / HYBRID, 1-pass SQL self-correction, reasoning `<think>` tag cleanup,
+multi-model fallback, and a deterministic offline engine.
+"""
 
 from __future__ import annotations
 
@@ -18,13 +23,30 @@ logger = logging.getLogger(__name__)
 
 CUSTOMER_ID_RE = re.compile(r"\bCUST-\d{3}\b", flags=re.IGNORECASE)
 CODE_MENTION_RE = re.compile(r"\b(?:ERR|DQ)_[A-Z0-9_]+\b", flags=re.IGNORECASE)
-REGION_NAMES = ("NA-East", "EMEA-Central", "APAC-South", "APAC-West")
+FIRMWARE_RE = re.compile(r"\bv\d+\.\d+\.\d+(?:-[a-z0-9]+)?\b", flags=re.IGNORECASE)
+REGION_NAMES = ("NA-East", "NA-West", "EMEA-Central", "APAC-South")
+
+DEVICE_TYPE_ALIASES = {
+    "SMART_THERMOSTAT": ("smart_thermostat", "thermostat", "hvac"),
+    "SMART_LOCK": ("smart_lock", "smart lock", "locks", "lock", "deadbolt"),
+    "SMART_PLUG": ("smart_plug", "smart plug", "plugs", "plug"),
+    "AIR_QUALITY_SENSOR": ("air_quality_sensor", "air quality", "air sensor"),
+    "SECURITY_CAMERA": ("security_camera", "camera", "cameras"),
+    "ZIGBEE_HUB": ("zigbee_hub", "zigbee hub", "hubs", "hub"),
+}
+
+PLACEHOLDER_API_KEYS = {
+    "",
+    "gsk_your_free_groq_api_key",
+    "dapi-your-databricks-token",
+}
 
 
 class AgentState(TypedDict):
     """Shared state passed through the LangGraph Hybrid RAG pipeline."""
 
     question: str
+    history: List[Dict[str, str]]
     intent: str
     generated_sql: Optional[str]
     sql_result: Optional[Dict[str, Any]]
@@ -32,13 +54,6 @@ class AgentState(TypedDict):
     final_answer: str
     status_severity: str
     metadata: Dict[str, Any]
-
-
-PLACEHOLDER_API_KEYS = {
-    "",
-    "gsk_your_free_groq_api_key",
-    "dapi-your-databricks-token",
-}
 
 
 def _has_usable_llm_credentials(settings: Settings) -> bool:
@@ -52,8 +67,31 @@ def _has_usable_llm_credentials(settings: Settings) -> bool:
     return True
 
 
+def _format_history(history: Optional[List[Dict[str, str]]], max_messages: int = 6) -> str:
+    """Format recent multi-turn conversation history into a concise context block."""
+    if not history:
+        return ""
+    recent = history[-max_messages:]
+    lines: List[str] = []
+    for msg in recent:
+        role = str(msg.get("role", "user")).strip().upper()
+        content = str(msg.get("content", "")).strip()
+        if content:
+            lines.append(f"{role}: {content[:500]}")
+    return "\n".join(lines)
+
+
+def _extract_device_type(text: str) -> Optional[str]:
+    """Identify a canonical Smart Home device_type mentioned in natural text."""
+    lowered = text.lower()
+    for canonical, aliases in DEVICE_TYPE_ALIASES.items():
+        if any(alias in lowered for alias in aliases):
+            return canonical
+    return None
+
+
 class HybridRAGAgent:
-    """Routes user questions across Text-to-SQL, Runbook RAG, or Hybrid synthesis."""
+    """Routes Smart Home IoT questions across Text-to-SQL, Runbook RAG, or Hybrid."""
 
     def __init__(
         self,
@@ -165,11 +203,32 @@ class HybridRAGAgent:
         workflow.add_edge("synthesize", END)
         return workflow.compile()
 
-    def _classify_intent_deterministic(self, question: str) -> str:
-        """Rule-based intent classifier for offline execution or validation."""
+    def _classify_intent_deterministic(
+        self, question: str, history: Optional[List[Dict[str, str]]] = None
+    ) -> str:
+        """Rule-based intent classifier for offline execution and evaluation."""
         q = question.lower()
+        has_history_ref = bool(
+            history
+            and any(
+                kw in q
+                for kw in (
+                    "that customer",
+                    "same customer",
+                    "that community",
+                    "those devices",
+                    "filter",
+                    "only ",
+                    "now check",
+                    "now show",
+                    "what about",
+                )
+            )
+        )
         has_data_cue = bool(
-            CUSTOMER_ID_RE.search(question)
+            has_history_ref
+            or CUSTOMER_ID_RE.search(question)
+            or FIRMWARE_RE.search(question)
             or any(
                 kw in q
                 for kw in (
@@ -181,8 +240,10 @@ class HybridRAGAgent:
                     "avg",
                     "list",
                     "show",
+                    "find",
                     "which customer",
-                    "which machine",
+                    "which community",
+                    "which device",
                     "which region",
                     "affecting",
                     "affected",
@@ -190,7 +251,13 @@ class HybridRAGAgent:
                     "summary",
                     "status",
                     "telemetry",
-                    "failure rate",
+                    "causing",
+                    "impact",
+                    "is firmware",
+                    "active ",
+                    "audit",
+                    "senior living",
+                    "skyline",
                 )
             )
         )
@@ -210,9 +277,12 @@ class HybridRAGAgent:
                 "sla",
                 "escalat",
                 "action",
+                "rollback",
+                "roll back",
                 "what does",
                 "how do we",
                 "how to",
+                "steps",
             )
         )
 
@@ -220,13 +290,6 @@ class HybridRAGAgent:
             return "HYBRID"
         if has_runbook_cue and not has_data_cue:
             return "RAG_ONLY"
-        if has_data_cue and any(
-            kw in q for kw in ("anomal", "fail", "error", "alert", "issue", "critical")
-        ):
-            # Default anomaly investigations to HYBRID so operational context is included
-            if any(kw in q for kw in ("how", "fix", "resolve", "remediate", "why", "troubleshoot")):
-                return "HYBRID"
-            return "SQL_ONLY"
         if CODE_MENTION_RE.search(question) and not has_data_cue:
             return "RAG_ONLY"
         return "HYBRID" if has_runbook_cue else "SQL_ONLY"
@@ -234,18 +297,26 @@ class HybridRAGAgent:
     def _route_intent_node(self, state: AgentState) -> Dict[str, Any]:
         """Determine whether the query needs SQL_ONLY, RAG_ONLY, or HYBRID."""
         question = state["question"]
+        history = state.get("history") or []
+        history_block = _format_history(history, max_messages=4)
+        user_msg = (
+            f"Conversation History:\n{history_block}\n\nCurrent Question: {question}"
+            if history_block
+            else question
+        )
+
         prompt = [
             {
                 "role": "system",
                 "content": (
-                    "Classify the user's production IoT analytics question into exactly one label:\n"
-                    "- SQL_ONLY: Requires querying telemetry metrics, counts, rankings, or customer records.\n"
-                    "- RAG_ONLY: Asks purely about troubleshooting procedures, error definitions, root causes, or SLAs.\n"
-                    "- HYBRID: Requires querying telemetry/anomalies AND retrieving runbook remediation steps.\n"
+                    "Classify the user's Smart Home IoT fleet question into exactly one label:\n"
+                    "- SQL_ONLY: Requires querying telemetry metrics, counts, rankings, device lists, or follow-up filters.\n"
+                    "- RAG_ONLY: Asks purely about troubleshooting procedures, error definitions, rollback steps, or SLAs without requesting live fleet numbers.\n"
+                    "- HYBRID: Requires querying live telemetry/anomalies/firmware impact AND retrieving runbook remediation or rollback steps.\n"
                     "Reply with ONLY one word: SQL_ONLY, RAG_ONLY, or HYBRID."
                 ),
             },
-            {"role": "user", "content": question},
+            {"role": "user", "content": user_msg},
         ]
         raw_reply, model_used = self._call_llm(prompt, temperature=0.0)
         intent = None
@@ -257,19 +328,55 @@ class HybridRAGAgent:
                     break
 
         if intent is None:
-            intent = self._classify_intent_deterministic(question)
+            intent = self._classify_intent_deterministic(question, history=history)
 
         meta = dict(state.get("metadata") or {})
         meta["router_model"] = model_used
+        meta["history_turns"] = len(history) // 2
         return {"intent": intent, "metadata": meta}
 
-    def _generate_sql_deterministic(self, question: str) -> str:
-        """Fallback deterministic Text-to-SQL builder when LLM server is unavailable."""
+    def _generate_sql_deterministic(
+        self, question: str, history: Optional[List[Dict[str, str]]] = None
+    ) -> str:
+        """Fallback deterministic Smart Home Text-to-SQL builder with history inheritance."""
         view = self.settings.governed_view_name
         q = question.lower()
+        history_text = _format_history(history, max_messages=6)
 
         cust_match = CUSTOMER_ID_RE.search(question)
+        if not cust_match and history_text:
+            # Inherit customer_id from recent conversation on follow-up questions
+            if any(
+                cue in q
+                for cue in (
+                    "that customer",
+                    "same customer",
+                    "that community",
+                    "only ",
+                    "filter",
+                    "now check",
+                    "now show",
+                    "their ",
+                    "for them",
+                )
+            ):
+                prior_custs = CUSTOMER_ID_RE.findall(history_text)
+                if prior_custs:
+                    cust_match = CUSTOMER_ID_RE.search(prior_custs[-1])
+
+        if not cust_match and "senior living" in q:
+            cust_match = CUSTOMER_ID_RE.search("CUST-103")
+        elif not cust_match and "skyline" in q:
+            cust_match = CUSTOMER_ID_RE.search("CUST-101")
+
         code_match = CODE_MENTION_RE.search(question)
+        fw_match = FIRMWARE_RE.search(question)
+        if not fw_match and history_text and ("that firmware" in q or "same firmware" in q):
+            prior_fws = FIRMWARE_RE.findall(history_text)
+            if prior_fws:
+                fw_match = FIRMWARE_RE.search(prior_fws[-1])
+
+        device_type = _extract_device_type(question)
         region_match = next((r for r in REGION_NAMES if r.lower() in q), None)
 
         filters: List[str] = []
@@ -277,64 +384,90 @@ class HybridRAGAgent:
             filters.append(f"customer_id = '{cust_match.group(0).upper()}'")
         if code_match:
             filters.append(f"anomaly_code = '{code_match.group(0).upper()}'")
+        if fw_match:
+            filters.append(f"firmware_version = '{fw_match.group(0).lower()}'")
+        if device_type:
+            filters.append(f"device_type = '{device_type}'")
         if region_match:
-            filters.append(f"plant_region = '{region_match}'")
+            filters.append(f"home_region = '{region_match}'")
 
         if "data quality" in q or "dq_" in q:
             filters.append("anomaly_category = 'DATA_QUALITY_ANOMALY'")
-        elif "thermal" in q or "heat" in q:
-            filters.append("anomaly_code = 'ERR_THERMAL_RUNAWAY'")
-        elif "power" in q:
-            filters.append("anomaly_code = 'ERR_POWER_SURGE'")
-        elif "tool" in q or "wear" in q:
-            filters.append("anomaly_code = 'ERR_TOOL_DEGRADATION'")
-        elif "overstrain" in q or "strain" in q:
-            filters.append("anomaly_code = 'ERR_OVERSTRAIN_LIMIT'")
+        elif "firmware" in q and not fw_match and not code_match:
+            filters.append("anomaly_code = 'ERR_FIRMWARE_REGRESSION'")
+        elif "overload" in q or "breaker" in q:
+            filters.append("anomaly_code = 'ERR_POWER_OVERLOAD'")
+        elif "hvac" in q or "thermal" in q or "freeze" in q:
+            filters.append("anomaly_code = 'ERR_THERMAL_HVAC_FAULT'")
+        elif "battery" in q or "lockout" in q:
+            filters.append("anomaly_code = 'ERR_BATTERY_CRITICAL'")
+        elif "mesh" in q or "signal" in q or "rssi" in q:
+            filters.append("anomaly_code = 'ERR_MESH_SIGNAL_DROP'")
         elif "critical" in q:
             filters.append("health_status = 'CRITICAL'")
 
         where_clause = f"WHERE {' AND '.join(filters)}" if filters else ""
 
-        if any(kw in q for kw in ("which customer", "top customer", "by customer", "per customer")):
+        if any(
+            kw in q
+            for kw in (
+                "which customer",
+                "top customer",
+                "by customer",
+                "per customer",
+                "which community",
+                "top communities",
+            )
+        ):
             extra_filter = (
-                where_clause
-                if where_clause
-                else "WHERE anomaly_code != 'NONE'"
+                f"{where_clause} AND anomaly_code != 'NONE'"
+                if where_clause and "anomaly_" not in where_clause and "health_status" not in where_clause
+                else (where_clause or "WHERE anomaly_code != 'NONE'")
             )
             return (
-                f"SELECT customer_id, customer_name, plant_region, anomaly_code, "
+                f"SELECT customer_id, customer_name, home_region, anomaly_code, "
                 f"health_status, COUNT(*) AS event_count "
                 f"FROM {view} "
                 f"{extra_filter} "
-                f"GROUP BY customer_id, customer_name, plant_region, anomaly_code, health_status "
+                f"GROUP BY customer_id, customer_name, home_region, anomaly_code, health_status "
                 f"ORDER BY event_count DESC "
                 f"LIMIT 20"
             )
 
-        if any(kw in q for kw in ("by region", "per region", "regions")):
-            extra_filter = (
-                where_clause
-                if where_clause
-                else "WHERE anomaly_code != 'NONE'"
-            )
+        if any(kw in q for kw in ("by region", "per region", "regions", "regional")):
+            extra_filter = where_clause or "WHERE anomaly_code != 'NONE'"
             return (
-                f"SELECT plant_region, anomaly_category, COUNT(*) AS event_count "
+                f"SELECT home_region, anomaly_category, health_status, COUNT(*) AS event_count "
                 f"FROM {view} "
                 f"{extra_filter} "
-                f"GROUP BY plant_region, anomaly_category "
+                f"GROUP BY home_region, anomaly_category, health_status "
                 f"ORDER BY event_count DESC "
                 f"LIMIT 20"
             )
 
-        if cust_match and any(kw in q for kw in ("anomal", "fail", "error", "alert", "issue")):
-            cust_filter = f"customer_id = '{cust_match.group(0).upper()}' AND anomaly_code != 'NONE'"
+        if fw_match and any(kw in q for kw in ("anomal", "caus", "impact", "latency", "reboot", "regress", "summary")):
             return (
-                f"SELECT udi, product_id, customer_id, customer_name, anomaly_code, "
-                f"health_status, air_temp_k, process_temp_k, temp_delta_k, "
-                f"rotational_speed_rpm, torque_nm, tool_wear_min, recorded_at "
+                f"SELECT customer_id, customer_name, device_type, firmware_version, "
+                f"anomaly_code, health_status, COUNT(*) AS event_count, "
+                f"ROUND(AVG(latency_ms), 1) AS avg_latency_ms, "
+                f"ROUND(AVG(reboot_count), 2) AS avg_reboots "
                 f"FROM {view} "
-                f"WHERE {cust_filter} "
-                f"ORDER BY recorded_at DESC "
+                f"WHERE firmware_version = '{fw_match.group(0).lower()}' AND anomaly_code != 'NONE' "
+                f"GROUP BY customer_id, customer_name, device_type, firmware_version, anomaly_code, health_status "
+                f"ORDER BY event_count DESC "
+                f"LIMIT 25"
+            )
+
+        if cust_match and not device_type and any(
+            kw in q for kw in ("anomal", "fail", "error", "alert", "issue")
+        ):
+            return (
+                f"SELECT anomaly_code, anomaly_category, device_type, health_status, "
+                f"COUNT(*) AS event_count "
+                f"FROM {view} "
+                f"WHERE customer_id = '{cust_match.group(0).upper()}' AND anomaly_code != 'NONE' "
+                f"GROUP BY anomaly_code, anomaly_category, device_type, health_status "
+                f"ORDER BY event_count DESC "
                 f"LIMIT 25"
             )
 
@@ -350,45 +483,56 @@ class HybridRAGAgent:
                 f"LIMIT 20"
             )
 
-        if not where_clause:
+        if where_clause and "anomaly_" not in where_clause and "health_status" not in where_clause:
+            where_clause = f"{where_clause} AND anomaly_code != 'NONE'"
+        elif not where_clause:
             where_clause = "WHERE anomaly_code != 'NONE'"
 
         return (
-            f"SELECT udi, product_id, customer_id, customer_name, plant_region, "
-            f"anomaly_code, health_status, temp_delta_k, rotational_speed_rpm, "
-            f"torque_nm, tool_wear_min, estimated_power_w, recorded_at "
+            f"SELECT event_id, device_id, device_type, room_name, firmware_version, "
+            f"customer_id, customer_name, home_region, anomaly_code, health_status, "
+            f"battery_pct, power_watts, ambient_temp_c, latency_ms, rssi_dbm, recorded_at "
             f"FROM {view} "
             f"{where_clause} "
             f"ORDER BY recorded_at DESC "
-            f"LIMIT 20"
+            f"LIMIT 25"
         )
 
     def _text_to_sql_node(self, state: AgentState) -> Dict[str, Any]:
         """Generate, validate, and execute read-only SQL (with 1 self-correction pass)."""
         question = state["question"]
+        history = state.get("history") or []
+        history_block = _format_history(history, max_messages=6)
         schema_prompt = self.db_connector.get_schema_prompt()
         view_name = self.settings.governed_view_name
 
         system_prompt = (
-            "You are an expert industrial IoT SQL analyst.\n"
+            "You are an expert Smart Home IoT SQL analyst.\n"
             f"Generate ONE read-only SELECT query against `{view_name}`.\n"
             "Rules:\n"
             "1. Output ONLY raw SQL (no markdown, no explanation).\n"
             "2. NEVER use INSERT, UPDATE, DELETE, DROP, ALTER, or access `raw_iot_telemetry`.\n"
-            "3. Include `anomaly_code` and `health_status` when summarizing anomalies.\n"
-            "4. Include a LIMIT clause (<= 100).\n\n"
+            "3. Resolve follow-up references (e.g., 'that customer', 'only smart locks') using Conversation History.\n"
+            "4. Include `anomaly_code` and `health_status` when summarizing anomalies.\n"
+            "5. Include a LIMIT clause (<= 100).\n\n"
             f"{schema_prompt}"
+        )
+
+        user_prompt = (
+            f"Conversation History:\n{history_block}\n\nCurrent Question: {question}"
+            if history_block
+            else question
         )
 
         llm_sql, sql_model = self._call_llm(
             [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": question},
+                {"role": "user", "content": user_prompt},
             ],
             temperature=0.0,
         )
 
-        candidate_sql = llm_sql or self._generate_sql_deterministic(question)
+        candidate_sql = llm_sql or self._generate_sql_deterministic(question, history=history)
         meta = dict(state.get("metadata") or {})
         meta["sql_model"] = sql_model
 
@@ -404,7 +548,7 @@ class HybridRAGAgent:
             corrected_sql, fix_model = self._call_llm(
                 [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": question},
+                    {"role": "user", "content": user_prompt},
                     {"role": "assistant", "content": candidate_sql},
                     {
                         "role": "user",
@@ -416,7 +560,7 @@ class HybridRAGAgent:
                 ],
                 temperature=0.0,
             )
-            fallback_sql = corrected_sql or self._generate_sql_deterministic(question)
+            fallback_sql = corrected_sql or self._generate_sql_deterministic(question, history=history)
             meta["sql_self_corrected"] = True
             meta["sql_model"] = fix_model
 
@@ -441,7 +585,7 @@ class HybridRAGAgent:
                 }
 
     def _runbook_rag_node(self, state: AgentState) -> Dict[str, Any]:
-        """Retrieve relevant troubleshooting runbook sections from vector store."""
+        """Retrieve relevant Smart Home troubleshooting runbook sections."""
         rag_query = state["question"]
         sql_result = state.get("sql_result") or {}
         rows = sql_result.get("rows") or []
@@ -462,7 +606,7 @@ class HybridRAGAgent:
     def _compute_severity(
         intent: str, sql_result: Optional[Dict[str, Any]]
     ) -> str:
-        """Compute overall status severity from executed telemetry rows."""
+        """Compute overall status severity from executed Smart Home telemetry rows."""
         if not sql_result or sql_result.get("error"):
             return "INFO" if intent == "RAG_ONLY" else "WARNING"
 
@@ -476,18 +620,23 @@ class HybridRAGAgent:
             status = str(row.get("health_status", "")).upper()
             code = str(row.get("anomaly_code", "")).upper()
             category = str(row.get("anomaly_category", "")).upper()
+            dev_type = str(row.get("device_type", "")).upper()
 
-            if status == "CRITICAL" or code in {
-                "ERR_THERMAL_RUNAWAY",
-                "ERR_POWER_SURGE",
-                "ERR_OVERSTRAIN_LIMIT",
-            }:
+            if (
+                status == "CRITICAL"
+                or code in {
+                    "ERR_FIRMWARE_REGRESSION",
+                    "ERR_POWER_OVERLOAD",
+                    "ERR_THERMAL_HVAC_FAULT",
+                }
+                or (code == "ERR_BATTERY_CRITICAL" and dev_type == "SMART_LOCK")
+            ):
                 has_critical = True
             elif (
                 status in {"WARNING", "DATA_QUALITY_ALERT"}
                 or category == "DATA_QUALITY_ANOMALY"
                 or code.startswith("DQ_")
-                or code in {"ERR_TOOL_DEGRADATION", "ERR_RANDOM_FAULT"}
+                or code in {"ERR_BATTERY_CRITICAL", "ERR_MESH_SIGNAL_DROP"}
             ):
                 has_warning = True
 
@@ -516,7 +665,7 @@ class HybridRAGAgent:
                 row_count = sql_result.get("row_count", 0)
                 rows = sql_result.get("rows") or []
                 sections.append(
-                    f"**Telemetry Analysis ({row_count} record(s) returned):**"
+                    f"**Smart Home Fleet Telemetry Analysis ({row_count} record(s) returned):**"
                 )
                 if rows:
                     preview_lines = []
@@ -535,9 +684,13 @@ class HybridRAGAgent:
                     for line in doc.get("content", "").splitlines()
                     if line.strip()
                 ]
-                summary_text = " ".join(snippet_lines[1:5]) if len(snippet_lines) > 1 else doc.get("content", "")
+                summary_text = (
+                    " ".join(snippet_lines[1:5])
+                    if len(snippet_lines) > 1
+                    else doc.get("content", "")
+                )
                 sections.append(
-                    f"- **{doc.get('title', 'Runbook')}** (`{doc.get('source', 'iot_errors.md')}`): {summary_text[:320]}"
+                    f"- **{doc.get('title', 'Runbook')}** (`{doc.get('source', 'iot_errors.md')}`): {summary_text[:340]}"
                 )
 
         if not sections:
@@ -548,6 +701,8 @@ class HybridRAGAgent:
     def _synthesize_node(self, state: AgentState) -> Dict[str, Any]:
         """Synthesize SQL telemetry and runbook context into a concise response."""
         question = state["question"]
+        history = state.get("history") or []
+        history_block = _format_history(history, max_messages=4)
         intent = state["intent"]
         sql_result = state.get("sql_result")
         rag_docs = state.get("rag_docs") or []
@@ -555,6 +710,8 @@ class HybridRAGAgent:
         severity = self._compute_severity(intent, sql_result)
 
         context_parts: List[str] = []
+        if history_block:
+            context_parts.append(f"Recent Conversation:\n{history_block}")
         if sql_result:
             context_parts.append(
                 f"SQL Executed: {sql_result.get('sql')}\n"
@@ -574,12 +731,12 @@ class HybridRAGAgent:
                 {
                     "role": "system",
                     "content": (
-                        "You are an enterprise Production Reliability & IoT Analytics Assistant.\n"
+                        "You are an enterprise Smart Home IoT Fleet Operations Assistant.\n"
                         "Synthesize the provided SQL telemetry results and troubleshooting runbooks "
-                        "into a concise, actionable Microsoft Teams response.\n"
+                        "into a concise, actionable response.\n"
                         "Rules:\n"
-                        "- Cite ONLY numbers, customer IDs, anomaly codes, and steps present in the context.\n"
-                        "- Highlight immediate triage actions when anomalies or data quality issues exist.\n"
+                        "- Cite ONLY numbers, customer IDs, firmware versions, device types, anomaly codes, and commands present in the context.\n"
+                        "- Highlight immediate safety/OTA rollback actions and SLA timelines when critical faults or data quality issues exist.\n"
                         "- Keep formatting clean Markdown."
                     ),
                 },
@@ -606,10 +763,14 @@ class HybridRAGAgent:
             "metadata": meta,
         }
 
-    def run(self, question: str) -> AgentState:
+    def run(
+        self, question: str, history: Optional[List[Dict[str, str]]] = None
+    ) -> AgentState:
         """Execute the Hybrid RAG workflow synchronously."""
+        clean_history = list(history or [])[-10:]
         initial_state: AgentState = {
             "question": question,
+            "history": clean_history,
             "intent": "SQL_ONLY",
             "generated_sql": None,
             "sql_result": None,
@@ -620,6 +781,8 @@ class HybridRAGAgent:
         }
         return self.graph.invoke(initial_state)
 
-    async def arun(self, question: str) -> AgentState:
+    async def arun(
+        self, question: str, history: Optional[List[Dict[str, str]]] = None
+    ) -> AgentState:
         """Execute the Hybrid RAG workflow asynchronously without blocking the event loop."""
-        return await asyncio.to_thread(self.run, question)
+        return await asyncio.to_thread(self.run, question, history)

@@ -1,23 +1,26 @@
-# Production IoT Data Analysis Bot (Open-Source Hybrid RAG)
+# Smart Home IoT Fleet Analysis Bot (Open-Source Hybrid RAG)
 
-An enterprise **Microsoft Teams Bot** and **Claude-style Web Chat UI** for real-time industrial IoT anomaly detection, read-only SQL analytics, and operational runbook triage using **LangGraph Hybrid RAG (Text-to-SQL + Semantic Vector Search)**.
+An enterprise **Microsoft Teams Bot** and **Claude-style Web Chat UI** for real-time **Smart Home IoT fleet telemetry analysis, OTA firmware incident triage, and automated runbook remediation** using **LangGraph Hybrid RAG (Text-to-SQL + Semantic Vector Search)**.
 
 The codebase is strictly **provider-agnostic** via `.env` (`MODE=LOCAL` vs `MODE=DATABRICKS`), allowing you to run it locally on any Windows, macOS, or Linux machine and promote the exact same code to **Databricks Mosaic AI + Unity Catalog + AI Vector Search** without rewriting application logic.
 
 ![High-Level Architecture Overview](docs/diagrams/flow_0_architecture.svg)
 
-> For detailed sequence diagrams, architecture walkthroughs, and GenAI/Data Engineering concepts demonstrated in this project, see [PROJECT_FLOW_AND_CONCEPTS.md](./PROJECT_FLOW_AND_CONCEPTS.md) and [PROJECT_SPEC.md](./PROJECT_SPEC.md).
+> - **Architecture, Sequence Diagrams & Core Concepts:** [PROJECT_FLOW_AND_CONCEPTS.md](./PROJECT_FLOW_AND_CONCEPTS.md)
+> - **Live Demo & Viva Walkthrough Script:** [DEMO_GUIDE.md](./DEMO_GUIDE.md)
+> - **Technical Specification:** [PROJECT_SPEC.md](./PROJECT_SPEC.md)
 
 ---
 
 ## Features
 
-- **4-Node LangGraph Hybrid RAG Agent (`backend/agent.py`):** Routes questions across `SQL_ONLY`, `RAG_ONLY`, and `HYBRID` modes, automatically using SQL-discovered `anomaly_code` values to fetch matching troubleshooting runbook steps.
-- **Read-Only SQL Guardrails & Data Governance (`backend/db_connector.py`):** Enforces `SELECT`/`WITH`-only queries, blocks DML/DDL (`DROP`, `UPDATE`, `DELETE`, etc.), blocks direct access to `raw_iot_telemetry` (masking `internal_device_secret`), appends `LIMIT 100`, and performs 1-pass LLM self-correction on SQL errors.
+- **Smart Home IoT Fleet Telemetry (`data/prepare_iot_data.py`):** 10,000-row telemetry fleet across 10 managed smart-home communities (`CUST-101`–`CUST-110`, including *Skyline Smart Apartments* and *Oakridge Senior Living*), 6 device categories (`SMART_THERMOSTAT`, `SMART_LOCK`, `SMART_PLUG`, `AIR_QUALITY_SENSOR`, `SECURITY_CAMERA`, `ZIGBEE_HUB`), an active **OTA Firmware `v2.2.0-rc1` regression incident**, 5 `ERR_*` failure modes, and 3 `DQ_*` telemetry anomalies.
+- **4-Node LangGraph Hybrid RAG Agent + Multi-Turn Memory (`backend/agent.py`):** Routes questions across `SQL_ONLY`, `RAG_ONLY`, and `HYBRID` modes, preserves conversation history for follow-ups (e.g., *"Now filter only SMART_LOCK devices for that customer"*), and uses SQL-discovered `anomaly_code` values to pull exact remediation steps.
+- **Privacy Governance & Read-Only SQL Guardrails (`backend/db_connector.py`):** Masks sensitive columns (`wifi_psk_hash` and `homeowner_email`) via `v_customer_iot_health`, blocks DML/DDL (`DROP`, `UPDATE`, `DELETE`, etc.) and raw table access, appends `LIMIT 100`, and performs 1-pass LLM SQL self-correction.
 - **Multi-Channel Interfaces:**
-  - **Claude-style Web Chat UI (`GET /`):** Rendered Markdown/tables, starter prompts, live `/health` status, and collapsible drawers for executed SQL, telemetry rows, runbook citations, and Adaptive Card JSON.
-  - **Microsoft Teams Bot (`POST /api/messages`):** Microsoft Bot Framework (`botbuilder-core`) handler returning rich **Adaptive Cards v1.5** with plain-text fallback.
-- **Cross-System Hardware Resilience:** Subprocess probing in `backend/rag_retriever.py` automatically falls back to a pure-Python/NumPy vector store (`LocalPersistentVectorStore`) if PyTorch or ChromaDB native bindings fail on older CPUs, and `backend/agent.py` falls back cleanly to a deterministic engine if no LLM key/server is configured.
+  - **Claude-style Web Chat UI (`GET /`):** Rendered Markdown/tables, live memory turn counter, starter prompts, live `/health` status, and collapsible drawers for executed SQL, telemetry rows, runbook citations, and Adaptive Card JSON.
+  - **Microsoft Teams Bot (`POST /api/messages`):** Microsoft Bot Framework (`botbuilder-core`) handler with per-thread conversation memory returning rich **Adaptive Cards v1.5** + plain-text fallback.
+- **Automated Evaluation Suite (`tests/test_evaluation.py`):** Verifies PII masking, SQL injection blocking, 100% Intent Routing accuracy, 100% Runbook Retrieval `Hit@3` recall, multi-turn memory inheritance, Adaptive Card v1.5 schema, and FastAPI endpoints.
 
 ---
 
@@ -82,11 +85,9 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Now open `.env` and configure **one** of the 3 modes below:
+Configure **one** of the 3 modes in `.env`:
 
 #### Option B — Fast Cloud Open-Source LLM + Local DuckDB/Vector Store (Recommended for Laptops)
-Keep `MODE=LOCAL` and paste your free Groq API key from https://console.groq.com/keys:
-
 ```env
 MODE=LOCAL
 OLLAMA_BASE_URL=https://api.groq.com/openai/v1
@@ -96,11 +97,7 @@ OLLAMA_API_KEY=gsk_your_actual_groq_api_key
 ```
 
 #### Option A — 100% Offline Local Ollama
-Install [Ollama](https://ollama.com/), pull a model sized for your machine's RAM/VRAM:
-- **8–16 GB RAM laptops (no dedicated GPU):** `ollama pull qwen2.5-coder:3b` and `ollama pull qwen2.5-coder:1.5b`
-- **32 GB+ RAM or 12 GB+ VRAM workstations:** `ollama pull qwen2.5-coder:14b` and `ollama pull qwen2.5-coder:7b`
-
-Then update `.env`:
+Pull a model sized for your hardware (`qwen2.5-coder:3b` for 8–16 GB RAM laptops, or `qwen2.5-coder:14b` for 32 GB+ RAM / GPU workstations), then set:
 ```env
 MODE=LOCAL
 OLLAMA_BASE_URL=http://localhost:11434/v1
@@ -110,7 +107,6 @@ OLLAMA_API_KEY=ollama
 ```
 
 #### Production — Databricks Mode (`MODE=DATABRICKS`)
-Switch `MODE=DATABRICKS` and populate your workspace credentials in `.env`:
 ```env
 MODE=DATABRICKS
 DATABRICKS_HOST=https://your-workspace.cloud.databricks.com
@@ -123,68 +119,59 @@ DATABRICKS_SCHEMA=iot_analytics
 DATABRICKS_VECTOR_SEARCH_INDEX=prod_catalog.iot_analytics.iot_runbooks_index
 ```
 
-### 5. Build the Local DuckDB Database
-
-Generate `data/prod_iot.duckdb` (`raw_iot_telemetry` + governed view `v_customer_iot_health` with 10,000 IoT telemetry records):
+### 5. Build the Smart Home IoT DuckDB Database
 
 ```bash
-python data/prepare_iot_data.py
+python data/prepare_iot_data.py --force
 ```
 
-Optional flags:
-- `--force` — Rebuild the DuckDB file from scratch.
-- `--offline` — Skip Hugging Face Hub download and use the deterministic AI4I 2020 statistical generator directly.
+### 6. Run the Automated Evaluation Suite (`pytest`)
 
-*(Note: `backend/main.py` also auto-initializes DuckDB and ingests `data/runbooks/iot_errors.md` on server startup if they do not yet exist.)*
+```bash
+pytest -v tests/test_evaluation.py
+```
 
-### 6. Start the Server
+### 7. Start the Server
 
 ```bash
 uvicorn backend.main:app --host 127.0.0.1 --port 3978
 ```
 
-Add `--reload` during active development if you want auto-restarts on file edits.
-
 ---
 
 ## How to Use & Test
 
-### 1. Claude-Style Web Chat UI (Easiest)
+### 1. Claude-Style Web Chat UI
 Open your browser to:
 - **Chat Interface:** http://127.0.0.1:3978
 - **Health Check:** http://127.0.0.1:3978/health
 - **Swagger API Docs:** http://127.0.0.1:3978/docs
 
-Click any starter card in the UI or ask your own questions, then expand the drawers below each reply to inspect:
-- **Executed Read-Only SQL & Telemetry Table**
-- **Runbook Citations** (with `ERR_*`/`DQ_*` codes and relevance scores)
-- **Microsoft Teams Adaptive Card v1.5 JSON**
-
-### 2. CLI / API Testing (All 3 Routing Modes)
+### 2. CLI / API Testing (macOS, Linux, & Windows)
 
 **macOS / Linux (`curl`):**
 ```bash
-# HYBRID (Text-to-SQL + Runbook RAG + Synthesis)
+# HYBRID — OTA Firmware v2.2.0-rc1 Incident + Rollback Runbook
 curl -X POST http://127.0.0.1:3978/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"question": "What anomalies are affecting CUST-101 and how do we resolve them?"}'
+  -d '{"question": "Is firmware v2.2.0-rc1 causing latency or reboot anomalies, and how do we roll it back?"}'
 
-# SQL_ONLY (Pure DuckDB Telemetry Analytics)
+# SQL_ONLY — Critical Battery Smart Locks
 curl -X POST http://127.0.0.1:3978/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"question": "Which customers have the highest CRITICAL mechanical failures?"}'
+  -d '{"question": "Find SMART_LOCK devices with critical battery across all communities"}'
 
-# RAG_ONLY (Pure Runbook & SLA Lookup)
+# RAG_ONLY — Safety Runbook & Senior Living SLA
 curl -X POST http://127.0.0.1:3978/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"question": "How do we troubleshoot ERR_THERMAL_RUNAWAY and what is the SLA?"}'
+  -d '{"question": "How do we remediate ERR_POWER_OVERLOAD and what is the SLA for Oakridge Senior Living?"}'
 ```
 
 **Windows (PowerShell):**
 ```powershell
 $res = Invoke-RestMethod -Uri http://127.0.0.1:3978/api/chat `
   -Method Post -ContentType "application/json" `
-  -Body '{"question":"What anomalies are affecting CUST-101 and how do we resolve them?"}'
+  -Body '{"question":"Is firmware v2.2.0-rc1 causing latency or reboot anomalies, and how do we roll it back?"}'
 
 $res.intent
 $res.severity
@@ -192,12 +179,9 @@ $res.generated_sql
 $res.answer
 ```
 
-### 3. Preview Microsoft Teams Adaptive Cards & Sideloading
-- **Visual Card Preview (no Azure account needed):** Click **Copy Card JSON** in the Chat UI drawer and paste it into https://adaptivecards.io/designer/ (select **Microsoft Teams** as Host App).
-- **Live Microsoft Teams Integration:**
-  1. Expose port `3978` via a tunnel (e.g., `ngrok http 3978`) and configure your Azure Bot messaging endpoint as `https://<your-ngrok-domain>/api/messages`.
-  2. Set `MICROSOFT_APP_ID`, `MICROSOFT_APP_PASSWORD`, and `MICROSOFT_APP_TENANT_ID` in `.env`.
-  3. Update `bots[0].botId` in `teams_manifest/manifest.json` and zip it with `color.png` and `outline.png` to sideload via Microsoft Teams Developer Portal.
+### 3. Microsoft Teams Adaptive Cards & Sideloading
+- **Visual Card Preview:** Click **Copy Card JSON** in the Chat UI drawer and paste into https://adaptivecards.io/designer/ (Host App: **Microsoft Teams**).
+- **Live Microsoft Teams Sideloading:** Expose port `3978` via `ngrok http 3978`, point your Azure Bot messaging endpoint to `https://<ngrok-host>/api/messages`, populate `MICROSOFT_APP_ID`/`MICROSOFT_APP_PASSWORD` in `.env`, and sideload `teams_manifest/manifest.json`.
 
 ---
 
@@ -206,23 +190,26 @@ $res.answer
 ```text
 prod-bot-iot/
 ├── README.md                        # Cross-platform setup & usage guide
+├── DEMO_GUIDE.md                    # Viva walkthrough script & Q&A talking points
 ├── PROJECT_SPEC.md                  # Technical specification & milestones
 ├── PROJECT_FLOW_AND_CONCEPTS.md     # Sequence diagrams, concepts & changelog
 ├── .env.example                     # Configuration template (LOCAL & DATABRICKS)
 ├── requirements.txt                 # Python dependencies
 ├── data/
-│   ├── prepare_iot_data.py          # Builds DuckDB raw table + governed view
+│   ├── prepare_iot_data.py          # Generates 10k-row Smart Home IoT DuckDB & view
 │   └── runbooks/
-│       └── iot_errors.md            # Mechanical & DQ anomaly remediation guide
+│       └── iot_errors.md            # Smart Home OTA, device failure & DQ runbook
 ├── backend/
 │   ├── config.py                    # Mode switcher (LOCAL vs DATABRICKS)
 │   ├── db_connector.py              # Read-only SQL guardrails + query executor
 │   ├── rag_retriever.py             # Chunking + ChromaDB / NumPy / Databricks VS
-│   ├── agent.py                     # 4-node LangGraph Hybrid RAG router & agent
+│   ├── agent.py                     # 4-node LangGraph Hybrid RAG + multi-turn memory
 │   ├── adaptive_cards.py            # Teams Adaptive Card v1.5 builder
 │   ├── main.py                      # FastAPI server (/, /health, /api/chat, /api/messages)
 │   └── static/
-│       └── index.html               # Claude-style Web Chat UI
+│       └── index.html               # Claude-style Web Chat UI with multi-turn memory
+├── tests/
+│   └── test_evaluation.py           # Automated pytest & Hybrid RAG evaluation suite
 ├── docs/
 │   └── diagrams/                    # Pre-rendered SVG architecture & sequence flows
 └── teams_manifest/
@@ -235,7 +222,7 @@ prod-bot-iot/
 
 | Issue | Cause & Resolution |
 | :--- | :--- |
-| **`deterministic-fallback` shown as model** | `.env` still has a placeholder `OLLAMA_API_KEY`, or Ollama is not running, or the configured cloud model ID returned 404. Verify your key in `.env` and check active Groq models via `GET https://api.groq.com/openai/v1/models`. |
-| **`SentenceTransformer` or `ChromaDB` probe fallback message** | On older CPUs or Windows systems missing newer VC++/SIMD runtime support, `backend/rag_retriever.py` safely detects DLL/native crashes in a subprocess and switches to `OfflineHashEmbeddingFunction` + `LocalPersistentVectorStore` (`data/chroma_db/runbooks_vectors.json`) automatically—no manual action required. |
+| **`deterministic-fallback` shown as model** | `.env` still has a placeholder `OLLAMA_API_KEY`, Ollama is not running, or the configured cloud model ID returned 404. Verify your key in `.env` and check active Groq models via `GET https://api.groq.com/openai/v1/models`. |
+| **`SentenceTransformer` or `ChromaDB` probe fallback message** | On older CPUs or Windows systems missing newer VC++/SIMD runtime support, `backend/rag_retriever.py` detects native DLL/Rust crashes in an isolated subprocess and switches automatically to `OfflineHashEmbeddingFunction` + `LocalPersistentVectorStore` (`data/chroma_db/runbooks_vectors.json`). |
 | **Port `3978` already in use** | Change `PORT` in `.env` or run `uvicorn backend.main:app --host 127.0.0.1 --port 8000`. |
-| **Switching `.env` settings** | Restart the `uvicorn` process; `lifespan()` calls `reload_settings()` on startup so updated `.env` values are loaded fresh. |
+| **Switching `.env` settings** | Restart `uvicorn`; `lifespan()` calls `reload_settings()` on startup. |

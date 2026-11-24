@@ -1,10 +1,13 @@
-"""Prepare local DuckDB IoT telemetry database and governed read-only view.
+"""Prepare local DuckDB Smart Home IoT fleet database and governed read-only view.
 
-Loads the AI4I 2020 Predictive Maintenance dataset via Hugging Face `datasets`
-(with a deterministic statistical fallback when offline), enriches records with
-enterprise customer/plant metadata and realistic data quality anomalies, stores
-them in `raw_iot_telemetry`, and exposes the governed view
-`v_customer_iot_health`.
+Generates a deterministic 10,000-row Smart Home IoT telemetry dataset spanning
+10 managed smart-home communities/subscribers (`CUST-101` to `CUST-110`),
+6 smart-home device categories, an active OTA firmware `v2.2.0-rc1` regression
+incident, physical device failures, and telemetry data quality anomalies.
+
+Stores raw data (including sensitive `wifi_psk_hash` and `homeowner_email`) in
+`raw_iot_telemetry` and exposes the governed read-only view
+`v_customer_iot_health` with PII/secrets masked and health metrics derived.
 """
 
 from __future__ import annotations
@@ -21,7 +24,6 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-# Allow standalone execution from repo root or data/
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -31,254 +33,227 @@ from backend.config import get_settings
 logger = logging.getLogger(__name__)
 
 CUSTOMERS = [
-    ("CUST-101", "Apex Precision Manufacturing", "NA-East"),
-    ("CUST-102", "Vanguard Aerospace Components", "NA-East"),
-    ("CUST-103", "RheinWerk Industrial GmbH", "EMEA-Central"),
-    ("CUST-104", "Helios Heavy Robotics", "EMEA-Central"),
-    ("CUST-105", "Pacific Turbine Dynamics", "APAC-South"),
-    ("CUST-106", "Kurogane Micro-Machining", "APAC-West"),
-    ("CUST-107", "Summit Automotive Tooling", "NA-East"),
-    ("CUST-108", "Nordic Wind Drives", "EMEA-Central"),
-    ("CUST-109", "Surya Semiconductor Fab", "APAC-South"),
-    ("CUST-110", "Meridian Defense Systems", "APAC-West"),
+    ("CUST-101", "Skyline Smart Apartments", "NA-East"),
+    ("CUST-102", "GreenValley Solar Homes", "NA-East"),
+    ("CUST-103", "Oakridge Senior Living", "NA-West"),
+    ("CUST-104", "MetroLoft Connected Condos", "EMEA-Central"),
+    ("CUST-105", "HarborView Smart Villas", "APAC-South"),
+    ("CUST-106", "Alpine Eco Residences", "EMEA-Central"),
+    ("CUST-107", "Suncrest Smart Townhomes", "NA-West"),
+    ("CUST-108", "Bayside Tech Estates", "APAC-South"),
+    ("CUST-109", "MapleWood Family Homes", "NA-East"),
+    ("CUST-110", "Nordic Smart Living", "EMEA-Central"),
 ]
 
-HF_CANDIDATE_DATASETS = [
-    "aisquared/ai4i-2020-predictive-maintenance",
-    "stephanie-s/ai4i-2020-predictive-maintenance",
+DEVICE_SPECS = [
+    # (device_type, id_prefix, weight, battery_powered, rooms, base_power_w)
+    ("SMART_THERMOSTAT", "THRM", 0.24, True, ["Living Room", "Master Bedroom", "Hallway"], 180.0),
+    ("SMART_LOCK", "LOCK", 0.20, True, ["Front Door", "Back Door", "Garage"], 1.5),
+    ("SMART_PLUG", "PLUG", 0.20, False, ["Kitchen", "Living Room", "Utility Closet", "Garage"], 420.0),
+    ("AIR_QUALITY_SENSOR", "AQSN", 0.14, True, ["Master Bedroom", "Living Room", "Kitchen"], 0.8),
+    ("SECURITY_CAMERA", "CAMR", 0.12, False, ["Front Door", "Garage", "Back Door"], 11.0),
+    ("ZIGBEE_HUB", "ZHUB", 0.10, False, ["Hallway", "Utility Closet", "Living Room"], 6.5),
 ]
 
 
-def _normalize_hf_dataframe(df: pd.DataFrame) -> pd.DataFrame:
-    """Normalize Hugging Face AI4I 2020 column names to snake_case."""
-    col_map = {}
-    for col in df.columns:
-        clean = (
-            col.strip()
-            .lower()
-            .replace("[k]", "")
-            .replace("[rpm]", "")
-            .replace("[nm]", "")
-            .replace("[min]", "")
-            .replace(" ", "_")
-        )
-        while "__" in clean:
-            clean = clean.replace("__", "_")
-        clean = clean.strip("_")
-        col_map[col] = clean
-
-    df = df.rename(columns=col_map)
-    rename_aliases = {
-        "product_id": "product_id",
-        "type": "machine_type",
-        "air_temperature": "air_temp_k",
-        "air_temperature_k": "air_temp_k",
-        "process_temperature": "process_temp_k",
-        "process_temperature_k": "process_temp_k",
-        "rotational_speed": "rotational_speed_rpm",
-        "rotational_speed_rpm": "rotational_speed_rpm",
-        "torque": "torque_nm",
-        "torque_nm": "torque_nm",
-        "tool_wear": "tool_wear_min",
-        "tool_wear_min": "tool_wear_min",
-        "machine_failure": "machine_failure",
-        "twf": "twf",
-        "hdf": "hdf",
-        "pwf": "pwf",
-        "osf": "osf",
-        "rnf": "rnf",
-    }
-    df = df.rename(columns={k: v for k, v in rename_aliases.items() if k in df.columns})
-    if "udi" not in df.columns:
-        df["udi"] = np.arange(1, len(df) + 1)
-    required = [
-        "udi",
-        "product_id",
-        "machine_type",
-        "air_temp_k",
-        "process_temp_k",
-        "rotational_speed_rpm",
-        "torque_nm",
-        "tool_wear_min",
-        "machine_failure",
-        "twf",
-        "hdf",
-        "pwf",
-        "osf",
-        "rnf",
-    ]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise ValueError(f"HF dataset missing expected columns: {missing}")
-    return df[required].copy()
-
-
-def _load_ai4i_from_huggingface() -> Optional[pd.DataFrame]:
-    """Attempt to load AI4I 2020 dataset from Hugging Face Hub."""
-    try:
-        from datasets import load_dataset
-    except ImportError:
-        logger.warning("Hugging Face `datasets` library not installed; using fallback.")
-        return None
-
-    for dataset_name in HF_CANDIDATE_DATASETS:
-        try:
-            ds = load_dataset(dataset_name, split="train")
-            df = ds.to_pandas()
-            normalized = _normalize_hf_dataframe(df)
-            logger.info("Loaded %d rows from Hugging Face dataset '%s'.", len(normalized), dataset_name)
-            return normalized
-        except Exception as exc:
-            logger.debug("Could not load HF dataset '%s': %s", dataset_name, exc)
-    return None
-
-
-def _generate_ai4i_synthetic(num_rows: int = 10000, seed: int = 42) -> pd.DataFrame:
-    """Deterministic generator matching the AI4I 2020 Predictive Maintenance distributions."""
+def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.DataFrame:
+    """Generate realistic multi-device Smart Home IoT fleet telemetry."""
     rng = np.random.default_rng(seed)
 
-    udi = np.arange(1, num_rows + 1, dtype=np.int64)
-    machine_types = rng.choice(["L", "M", "H"], size=num_rows, p=[0.60, 0.30, 0.10])
-    product_ids = np.array(
-        [f"{t}{10000 + idx}" for idx, t in enumerate(machine_types)], dtype=object
+    event_ids = np.arange(1, num_rows + 1, dtype=np.int64)
+
+    # Assign subscribers with higher volume on Tier-1 managed communities (CUST-101..104)
+    cust_weights = np.array([0.16, 0.14, 0.13, 0.11, 0.10, 0.09, 0.08, 0.07, 0.06, 0.06])
+    cust_idx = rng.choice(len(CUSTOMERS), size=num_rows, p=cust_weights)
+    customer_id = np.array([CUSTOMERS[i][0] for i in cust_idx], dtype=object)
+    customer_name = np.array([CUSTOMERS[i][1] for i in cust_idx], dtype=object)
+    home_region = np.array([CUSTOMERS[i][2] for i in cust_idx], dtype=object)
+
+    # Assign device types, IDs, and rooms
+    dev_weights = np.array([d[2] for d in DEVICE_SPECS])
+    dev_idx = rng.choice(len(DEVICE_SPECS), size=num_rows, p=dev_weights)
+    device_type = np.array([DEVICE_SPECS[i][0] for i in dev_idx], dtype=object)
+    device_id = np.array(
+        [f"{DEVICE_SPECS[i][1]}-{1000 + int(rng.integers(0, 600))}" for i in dev_idx],
+        dtype=object,
+    )
+    room_name = np.array(
+        [DEVICE_SPECS[i][4][int(rng.integers(0, len(DEVICE_SPECS[i][4])))] for i in dev_idx],
+        dtype=object,
     )
 
-    air_temp_k = np.round(rng.normal(loc=300.0, scale=2.0, size=num_rows), 1)
-    process_temp_k = np.round(air_temp_k + rng.normal(loc=10.0, scale=1.0, size=num_rows), 1)
-    rotational_speed_rpm = np.clip(
-        np.round(rng.normal(loc=1538.0, scale=179.0, size=num_rows)).astype(int),
-        1168,
-        2886,
-    )
-    torque_nm = np.clip(np.round(rng.normal(loc=40.0, scale=9.9, size=num_rows), 1), 3.8, 76.6)
-    tool_wear_min = rng.integers(0, 254, size=num_rows)
+    # Assign firmware versions: concentrate v2.2.0-rc1 canary cohort in CUST-101, CUST-102, NA-East
+    firmware_version = np.empty(num_rows, dtype=object)
+    for i in range(num_rows):
+        if customer_id[i] in {"CUST-101", "CUST-102"}:
+            firmware_version[i] = rng.choice(
+                ["v2.1.4", "v2.1.5", "v2.2.0-rc1"], p=[0.20, 0.45, 0.35]
+            )
+        elif home_region[i] == "NA-East":
+            firmware_version[i] = rng.choice(
+                ["v2.1.4", "v2.1.5", "v2.2.0-rc1"], p=[0.25, 0.55, 0.20]
+            )
+        else:
+            firmware_version[i] = rng.choice(
+                ["v2.1.4", "v2.1.5", "v2.2.0-rc1"], p=[0.30, 0.65, 0.05]
+            )
 
-    # Physical failure rules matching AI4I 2020 specification
-    twf = (tool_wear_min >= 240).astype(int)
-    hdf = (((process_temp_k - air_temp_k) < 8.6) & (rotational_speed_rpm < 1380)).astype(int)
-
-    power_w = torque_nm * (rotational_speed_rpm * 2.0 * np.pi / 60.0)
-    pwf = ((power_w < 3500.0) | (power_w > 9000.0)).astype(int)
-
-    overstrain_limits = np.where(
-        machine_types == "L",
-        11000.0,
-        np.where(machine_types == "M", 12000.0, 13000.0),
-    )
-    osf = ((tool_wear_min * torque_nm) > overstrain_limits).astype(int)
-    rnf = (rng.random(size=num_rows) < 0.002).astype(int)
-
-    machine_failure = ((twf | hdf | pwf | osf | rnf) > 0).astype(int)
-
-    return pd.DataFrame(
-        {
-            "udi": udi,
-            "product_id": product_ids,
-            "machine_type": machine_types,
-            "air_temp_k": air_temp_k,
-            "process_temp_k": process_temp_k,
-            "rotational_speed_rpm": rotational_speed_rpm,
-            "torque_nm": torque_nm,
-            "tool_wear_min": tool_wear_min,
-            "machine_failure": machine_failure,
-            "twf": twf,
-            "hdf": hdf,
-            "pwf": pwf,
-            "osf": osf,
-            "rnf": rnf,
-        }
-    )
-
-
-def enrich_telemetry(df: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
-    """Enrich AI4I dataset with customer IDs, timestamps, secrets, and DQ anomalies."""
-    rng = np.random.default_rng(seed)
-    n = len(df)
-    df = df.copy()
-
-    # Assign customers with realistic skew (Tier-1 accounts have higher telemetry volume)
-    weights = np.array([0.16, 0.14, 0.12, 0.11, 0.10, 0.09, 0.08, 0.08, 0.06, 0.06])
-    cust_indices = rng.choice(len(CUSTOMERS), size=n, p=weights)
-    df["customer_id"] = [CUSTOMERS[i][0] for i in cust_indices]
-    df["customer_name"] = [CUSTOMERS[i][1] for i in cust_indices]
-    df["plant_region"] = [CUSTOMERS[i][2] for i in cust_indices]
-
-    # Spread timestamps over the last 14 days anchored deterministically for reproducibility
-    anchor = datetime(2026, 11, 21, 12, 0, 0, tzinfo=timezone.utc)
-    offsets_minutes = rng.integers(0, 14 * 24 * 60, size=n)
-    df["recorded_at"] = [
+    # Timestamps over the last 14 days
+    anchor = datetime(2026, 11, 24, 12, 0, 0, tzinfo=timezone.utc)
+    offsets_minutes = rng.integers(0, 14 * 24 * 60, size=num_rows)
+    recorded_at = [
         (anchor - timedelta(minutes=int(m))).replace(tzinfo=None) for m in offsets_minutes
     ]
 
-    # Sensitive token intentionally excluded from the governed view v_customer_iot_health
-    df["internal_device_secret"] = [
-        hashlib.sha256(f"{pid}:{uid}:secret".encode("utf-8")).hexdigest()[:24]
-        for pid, uid in zip(df["product_id"], df["udi"])
+    # Normal baseline sensor telemetry
+    ambient_temp_c = np.round(rng.normal(loc=22.0, scale=2.4, size=num_rows), 1)
+    humidity_pct = np.clip(np.round(rng.normal(loc=46.0, scale=8.5, size=num_rows), 1), 15.0, 92.0)
+    rssi_dbm = np.clip(np.round(rng.normal(loc=-61.0, scale=7.5, size=num_rows)).astype(int), -95, -35)
+    latency_ms = np.clip(np.round(rng.normal(loc=115.0, scale=45.0, size=num_rows)).astype(int), 18, 900)
+    packet_loss_pct = np.clip(np.round(rng.exponential(scale=1.6, size=num_rows), 2), 0.0, 12.0)
+    reboot_count = rng.choice([0, 1], size=num_rows, p=[0.96, 0.04]).astype(np.int64)
+
+    battery_pct = np.full(num_rows, np.nan, dtype=float)
+    power_watts = np.zeros(num_rows, dtype=float)
+    for i, d_i in enumerate(dev_idx):
+        is_batt = DEVICE_SPECS[d_i][3]
+        base_w = DEVICE_SPECS[d_i][5]
+        if is_batt:
+            battery_pct[i] = float(np.clip(np.round(rng.normal(loc=74.0, scale=18.0)), 18, 100))
+        power_watts[i] = float(np.clip(np.round(rng.normal(loc=base_w, scale=max(base_w * 0.28, 0.5)), 1), 0.2, 1850.0))
+
+    # --- Inject Realistic Smart Home Failure Scenarios ---
+
+    # 1. OTA Firmware v2.2.0-rc1 Regression Incident (~22% of v2.2.0-rc1 fleet exhibits memory leak / latency spike / reboots)
+    rc1_mask = firmware_version == "v2.2.0-rc1"
+    rc1_indices = np.where(rc1_mask)[0]
+    fw_bug_count = int(len(rc1_indices) * 0.24)
+    fw_bug_idx = rng.choice(rc1_indices, size=fw_bug_count, replace=False)
+    latency_ms[fw_bug_idx] = rng.integers(1650, 4800, size=fw_bug_count)
+    reboot_count[fw_bug_idx] = rng.integers(3, 9, size=fw_bug_count)
+
+    # 2. Smart Plug Power Overloads (> 2200 W breaker hazard)
+    plug_indices = np.where((device_type == "SMART_PLUG") & (~np.isin(np.arange(num_rows), fw_bug_idx)))[0]
+    overload_idx = rng.choice(plug_indices, size=min(165, len(plug_indices)), replace=False)
+    power_watts[overload_idx] = np.round(rng.uniform(2250.0, 3650.0, size=len(overload_idx)), 1)
+
+    # 3. Smart Thermostat HVAC Thermal Faults (> 34 C or < 6 C)
+    thrm_indices = np.where((device_type == "SMART_THERMOSTAT") & (~np.isin(np.arange(num_rows), fw_bug_idx)))[0]
+    hvac_idx = rng.choice(thrm_indices, size=min(140, len(thrm_indices)), replace=False)
+    half_hvac = len(hvac_idx) // 2
+    ambient_temp_c[hvac_idx[:half_hvac]] = np.round(rng.uniform(34.5, 43.0, size=half_hvac), 1)
+    ambient_temp_c[hvac_idx[half_hvac:]] = np.round(rng.uniform(0.5, 5.5, size=len(hvac_idx) - half_hvac), 1)
+
+    # 4. Critical Low Battery on Battery-Powered Devices (especially SMART_LOCK lockout risk)
+    batt_indices = np.where((~np.isnan(battery_pct)) & (~np.isin(np.arange(num_rows), fw_bug_idx)))[0]
+    low_batt_idx = rng.choice(batt_indices, size=min(290, len(batt_indices)), replace=False)
+    battery_pct[low_batt_idx] = rng.integers(2, 16, size=len(low_batt_idx)).astype(float)
+
+    # 5. Zigbee / Wi-Fi Mesh Signal Drop (rssi < -82 dBm or packet_loss > 15%)
+    used_mask = np.isin(
+        np.arange(num_rows),
+        np.concatenate([fw_bug_idx, overload_idx, hvac_idx, low_batt_idx]),
+    )
+    healthy_pool = np.where(~used_mask)[0]
+    mesh_idx = rng.choice(healthy_pool, size=min(260, len(healthy_pool)), replace=False)
+    rssi_dbm[mesh_idx] = rng.integers(-96, -82, size=len(mesh_idx))
+    packet_loss_pct[mesh_idx] = np.round(rng.uniform(16.0, 42.0, size=len(mesh_idx)), 2)
+
+    # 6. Inject ~1.5% Data Quality Anomalies (DQ_*) on remaining healthy rows
+    dq_pool = np.setdiff1d(healthy_pool, mesh_idx)
+    dq_count = min(150, len(dq_pool))
+    dq_indices = rng.choice(dq_pool, size=dq_count, replace=False)
+    third = dq_count // 3
+
+    # 6a. DQ_IMPOSSIBLE_BATTERY (battery_pct < 0 or > 100)
+    dq_batt_idx = dq_indices[:third]
+    battery_pct[dq_batt_idx] = rng.choice([-12.0, -5.0, 128.0, 255.0], size=len(dq_batt_idx))
+
+    # 6b. DQ_SENSOR_SPIKE_TEMP (ambient_temp_c < -30 or > 85 — e.g. Fahrenheit sent as Celsius / open thermistor)
+    dq_temp_idx = dq_indices[third : 2 * third]
+    ambient_temp_c[dq_temp_idx] = rng.choice([-45.0, 98.6, 112.4, 140.0], size=len(dq_temp_idx))
+
+    # 6c. DQ_MISSING_POWER (NULL power_watts on mains-powered SMART_PLUG/SMART_THERMOSTAT/ZIGBEE_HUB)
+    mains_dq_candidates = dq_pool[
+        np.isin(device_type[dq_pool], ["SMART_PLUG", "SMART_THERMOSTAT", "ZIGBEE_HUB"])
+        & (~np.isin(dq_pool, dq_indices[: 2 * third]))
+    ]
+    dq_power_idx = rng.choice(mains_dq_candidates, size=min(third, len(mains_dq_candidates)), replace=False)
+    power_watts[dq_power_idx] = np.nan
+
+    # Sensitive PII & device secrets (intentionally excluded from v_customer_iot_health)
+    wifi_psk_hash = [
+        hashlib.sha256(f"{did}:{eid}:psk".encode("utf-8")).hexdigest()[:24]
+        for did, eid in zip(device_id, event_ids)
+    ]
+    homeowner_email = [
+        f"resident.{int(eid % 500):03d}@{cid.lower()}.smarthome.example"
+        for cid, eid in zip(customer_id, event_ids)
     ]
 
-    # Inject ~1.5% realistic Data Quality (DQ) anomalies on non-mechanical-failure rows
-    healthy_indices = df.index[df["machine_failure"] == 0].to_numpy()
-    dq_count = min(max(int(n * 0.015), 30), len(healthy_indices))
-    dq_indices = rng.choice(healthy_indices, size=dq_count, replace=False)
-
-    third = dq_count // 3
-    neg_rpm_idx = dq_indices[:third]
-    drift_temp_idx = dq_indices[third : 2 * third]
-    null_torque_idx = dq_indices[2 * third :]
-
-    df.loc[neg_rpm_idx, "rotational_speed_rpm"] = rng.choice([-150, -45, 0], size=len(neg_rpm_idx))
-    df.loc[drift_temp_idx, "air_temp_k"] = np.round(
-        rng.uniform(180.0, 220.0, size=len(drift_temp_idx)), 1
+    return pd.DataFrame(
+        {
+            "event_id": event_ids,
+            "device_id": device_id,
+            "device_type": device_type,
+            "room_name": room_name,
+            "firmware_version": firmware_version,
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "home_region": home_region,
+            "recorded_at": recorded_at,
+            "ambient_temp_c": ambient_temp_c,
+            "humidity_pct": humidity_pct,
+            "battery_pct": battery_pct,
+            "power_watts": power_watts,
+            "rssi_dbm": rssi_dbm.astype("int64"),
+            "latency_ms": latency_ms.astype("int64"),
+            "packet_loss_pct": packet_loss_pct,
+            "reboot_count": reboot_count,
+            "wifi_psk_hash": wifi_psk_hash,
+            "homeowner_email": homeowner_email,
+        }
     )
-    df.loc[drift_temp_idx, "process_temp_k"] = np.round(
-        rng.uniform(365.0, 410.0, size=len(drift_temp_idx)), 1
-    )
-    df.loc[null_torque_idx, "torque_nm"] = np.nan
-
-    # Enforce clean column types
-    df["udi"] = df["udi"].astype("int64")
-    df["rotational_speed_rpm"] = df["rotational_speed_rpm"].astype("int64")
-    df["tool_wear_min"] = df["tool_wear_min"].astype("int64")
-    for flag in ("machine_failure", "twf", "hdf", "pwf", "osf", "rnf"):
-        df[flag] = df[flag].astype("int64")
-
-    return df
 
 
 GOVERNED_VIEW_SQL = """
 CREATE OR REPLACE VIEW v_customer_iot_health AS
 WITH classified AS (
     SELECT
-        udi,
-        product_id,
-        machine_type,
+        event_id,
+        device_id,
+        device_type,
+        room_name,
+        firmware_version,
         customer_id,
         customer_name,
-        plant_region,
+        home_region,
         recorded_at,
-        air_temp_k,
-        process_temp_k,
-        ROUND(process_temp_k - air_temp_k, 2) AS temp_delta_k,
-        rotational_speed_rpm,
-        torque_nm,
-        tool_wear_min,
-        ROUND(COALESCE(torque_nm, 0.0) * rotational_speed_rpm * 2.0 * 3.14159265 / 60.0, 2) AS estimated_power_w,
-        ROUND(COALESCE(torque_nm, 0.0) * tool_wear_min, 2) AS strain_index,
-        machine_failure,
-        twf,
-        hdf,
-        pwf,
-        osf,
-        rnf,
+        ambient_temp_c,
+        humidity_pct,
+        battery_pct,
+        power_watts,
+        ROUND(COALESCE(power_watts, 0.0) * 24.0 / 1000.0, 3) AS estimated_daily_kwh,
+        rssi_dbm,
+        latency_ms,
+        packet_loss_pct,
+        reboot_count,
+        GREATEST(
+            0.0,
+            LEAST(
+                100.0,
+                ROUND(100.0 + (rssi_dbm + 50.0) * 1.2 - packet_loss_pct * 2.0, 1)
+            )
+        ) AS connectivity_score,
         CASE
-            WHEN rotational_speed_rpm <= 0 THEN 'DQ_NEGATIVE_RPM'
-            WHEN air_temp_k < 250.0 OR process_temp_k > 350.0 THEN 'DQ_SENSOR_DRIFT_TEMP'
-            WHEN torque_nm IS NULL THEN 'DQ_MISSING_TORQUE'
-            WHEN hdf = 1 THEN 'ERR_THERMAL_RUNAWAY'
-            WHEN pwf = 1 THEN 'ERR_POWER_SURGE'
-            WHEN osf = 1 THEN 'ERR_OVERSTRAIN_LIMIT'
-            WHEN twf = 1 THEN 'ERR_TOOL_DEGRADATION'
-            WHEN rnf = 1 THEN 'ERR_RANDOM_FAULT'
+            WHEN battery_pct IS NOT NULL AND (battery_pct < 0 OR battery_pct > 100) THEN 'DQ_IMPOSSIBLE_BATTERY'
+            WHEN ambient_temp_c < -30.0 OR ambient_temp_c > 85.0 THEN 'DQ_SENSOR_SPIKE_TEMP'
+            WHEN device_type IN ('SMART_PLUG', 'SMART_THERMOSTAT', 'ZIGBEE_HUB') AND power_watts IS NULL THEN 'DQ_MISSING_POWER'
+            WHEN firmware_version = 'v2.2.0-rc1' AND (latency_ms > 1500 OR reboot_count >= 3) THEN 'ERR_FIRMWARE_REGRESSION'
+            WHEN power_watts > 2200.0 THEN 'ERR_POWER_OVERLOAD'
+            WHEN device_type = 'SMART_THERMOSTAT' AND (ambient_temp_c > 34.0 OR ambient_temp_c < 6.0) THEN 'ERR_THERMAL_HVAC_FAULT'
+            WHEN battery_pct IS NOT NULL AND battery_pct <= 15 THEN 'ERR_BATTERY_CRITICAL'
+            WHEN rssi_dbm < -82 OR packet_loss_pct > 15.0 THEN 'ERR_MESH_SIGNAL_DROP'
             ELSE 'NONE'
         END AS anomaly_code
     FROM raw_iot_telemetry
@@ -287,13 +262,15 @@ SELECT
     *,
     CASE
         WHEN anomaly_code LIKE 'DQ_%' THEN 'DATA_QUALITY_ANOMALY'
-        WHEN anomaly_code LIKE 'ERR_%' THEN 'MECHANICAL_FAILURE'
+        WHEN anomaly_code = 'ERR_FIRMWARE_REGRESSION' THEN 'FIRMWARE_INCIDENT'
+        WHEN anomaly_code LIKE 'ERR_%' THEN 'DEVICE_FAILURE'
         ELSE 'NORMAL'
     END AS anomaly_category,
     CASE
         WHEN anomaly_code LIKE 'DQ_%' THEN 'DATA_QUALITY_ALERT'
-        WHEN anomaly_code IN ('ERR_THERMAL_RUNAWAY', 'ERR_POWER_SURGE', 'ERR_OVERSTRAIN_LIMIT') THEN 'CRITICAL'
-        WHEN anomaly_code IN ('ERR_TOOL_DEGRADATION', 'ERR_RANDOM_FAULT') THEN 'WARNING'
+        WHEN anomaly_code IN ('ERR_FIRMWARE_REGRESSION', 'ERR_POWER_OVERLOAD', 'ERR_THERMAL_HVAC_FAULT') THEN 'CRITICAL'
+        WHEN anomaly_code = 'ERR_BATTERY_CRITICAL' AND device_type = 'SMART_LOCK' THEN 'CRITICAL'
+        WHEN anomaly_code IN ('ERR_BATTERY_CRITICAL', 'ERR_MESH_SIGNAL_DROP') THEN 'WARNING'
         ELSE 'HEALTHY'
     END AS health_status
 FROM classified;
@@ -305,7 +282,8 @@ def prepare_database(
     force: bool = False,
     prefer_hf: bool = True,
 ) -> Path:
-    """Create or refresh the DuckDB database with raw table and governed view."""
+    """Create or refresh the DuckDB Smart Home IoT database and governed view."""
+    del prefer_hf  # Kept for signature compatibility with startup callers
     settings = get_settings()
     target_path = Path(db_path) if db_path is not None else settings.duckdb_path
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,18 +292,21 @@ def prepare_database(
         with duckdb.connect(str(target_path), read_only=True) as conn:
             tables = {row[0] for row in conn.execute("SHOW TABLES").fetchall()}
             if {"raw_iot_telemetry", "v_customer_iot_health"}.issubset(tables):
-                return target_path
+                cols = {
+                    row[0]
+                    for row in conn.execute(
+                        "DESCRIBE v_customer_iot_health"
+                    ).fetchall()
+                }
+                if {"device_type", "firmware_version", "connectivity_score"}.issubset(cols):
+                    return target_path
 
-    raw_df = _load_ai4i_from_huggingface() if prefer_hf else None
-    if raw_df is None:
-        raw_df = _generate_ai4i_synthetic(num_rows=10000, seed=42)
-
-    enriched_df = enrich_telemetry(raw_df, seed=42)
+    df = generate_smart_home_telemetry(num_rows=10000, seed=42)
 
     with duckdb.connect(str(target_path)) as conn:
-        conn.register("enriched_df_view", enriched_df)
+        conn.register("smart_home_df_view", df)
         conn.execute(
-            "CREATE OR REPLACE TABLE raw_iot_telemetry AS SELECT * FROM enriched_df_view"
+            "CREATE OR REPLACE TABLE raw_iot_telemetry AS SELECT * FROM smart_home_df_view"
         )
         conn.execute(GOVERNED_VIEW_SQL)
         total_rows = conn.execute(
@@ -341,7 +322,7 @@ def prepare_database(
             """
         ).fetchall()
 
-    logger.info("Prepared DuckDB at %s (%d rows).", target_path, total_rows)
+    logger.info("Prepared Smart Home DuckDB at %s (%d rows).", target_path, total_rows)
     for code, count in anomalies:
         logger.info("  - %s: %d rows", code, count)
 
@@ -351,13 +332,13 @@ def prepare_database(
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(
-        description="Prepare local DuckDB IoT database and governed view."
+        description="Prepare local DuckDB Smart Home IoT database and governed view."
     )
     parser.add_argument("--force", action="store_true", help="Rebuild database even if present.")
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Skip Hugging Face download and use deterministic synthetic generator.",
+        help="Offline flag retained for CLI compatibility (generator runs locally).",
     )
     args = parser.parse_args()
 
@@ -371,7 +352,7 @@ def main() -> None:
             ORDER BY total DESC
             """
         ).fetchall()
-    print(f"Database ready: {db_file}")
+    print(f"Smart Home IoT Database ready: {db_file}")
     for status, total in summary:
         print(f"  {status}: {total}")
 

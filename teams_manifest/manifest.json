@@ -1,11 +1,11 @@
 {
   "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.16/MicrosoftTeams.schema.json",
   "manifestVersion": "1.16",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "id": "b7c4e1a2-9d34-4f8a-8c21-6e3f5b8a9012",
-  "packageName": "com.iotanalytics.teamsprodbot",
+  "packageName": "com.smarthomeiot.teamsprodbot",
   "developer": {
-    "name": "Production Reliability AI Engineering",
+    "name": "Smart Home IoT Fleet AI Engineering",
     "websiteUrl": "https://localhost:3978",
     "privacyUrl": "https://localhost:3978/privacy",
     "termsOfUseUrl": "https://localhost:3978/terms"
@@ -15,14 +15,14 @@
     "outline": "outline.png"
   },
   "name": {
-    "short": "Prod IoT Bot",
-    "full": "Microsoft Teams Production Data Analysis Bot"
+    "short": "SmartHome IoT Bot",
+    "full": "Microsoft Teams Smart Home IoT Fleet Analysis Bot"
   },
   "description": {
-    "short": "Hybrid RAG assistant for real-time IoT anomaly detection and runbook triage.",
-    "full": "Enterprise Microsoft Teams bot combining read-only Text-to-SQL telemetry analytics over v_customer_iot_health with semantic troubleshooting runbook retrieval."
+    "short": "Hybrid RAG assistant for real-time Smart Home IoT anomaly detection, OTA triage, and runbook remediation.",
+    "full": "Enterprise Microsoft Teams bot combining read-only Text-to-SQL telemetry analytics over v_customer_iot_health with semantic troubleshooting runbook retrieval for Smart Thermostats, Smart Locks, Smart Plugs, Cameras, Sensors, and Zigbee Hubs."
   },
-  "accentColor": "#0F6CBD",
+  "accentColor": "#D97757",
   "bots": [
     {
       "botId": "a1d2c3e4-5f67-4890-b123-456789abcdef",
@@ -42,20 +42,20 @@
           ],
           "commands": [
             {
-              "title": "Summarize production anomalies",
-              "description": "Show anomaly breakdown across v_customer_iot_health"
+              "title": "Investigate firmware v2.2.0-rc1 anomalies & rollback steps",
+              "description": "Query v2.2.0-rc1 latency/reboot incidents and fetch OTA rollback runbook"
             },
             {
               "title": "Check CUST-101 anomalies and remediation",
-              "description": "Query CUST-101 telemetry failures and retrieve runbook fixes"
+              "description": "Inspect Skyline Smart Apartments telemetry faults and runbook actions"
             },
             {
-              "title": "How do we resolve ERR_THERMAL_RUNAWAY?",
-              "description": "Look up Heat Dissipation Failure triage steps in the runbook"
+              "title": "Find SMART_LOCK devices with critical battery",
+              "description": "List lockout-risk smart locks with battery <= 15%"
             },
             {
-              "title": "Show data quality alerts",
-              "description": "List active DQ_NEGATIVE_RPM, DQ_SENSOR_DRIFT_TEMP, and DQ_MISSING_TORQUE events"
+              "title": "Show smart home data quality alerts",
+              "description": "Audit DQ_IMPOSSIBLE_BATTERY, DQ_SENSOR_SPIKE_TEMP, and DQ_MISSING_POWER"
             }
           ]
         }

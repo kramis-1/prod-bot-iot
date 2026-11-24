@@ -213,38 +213,36 @@ class DatabaseConnector:
         }
 
     def get_schema_prompt(self) -> str:
-        """Return schema metadata and allowed values for Text-to-SQL generation."""
+        """Return Smart Home IoT schema metadata and allowed values for Text-to-SQL."""
         view_name = self.settings.governed_view_name
         return f"""
 Governed Read-Only View: `{view_name}`
-(NEVER query `raw_iot_telemetry` directly; ALWAYS query `{view_name}`.)
+(NEVER query `raw_iot_telemetry` directly and NEVER request masked PII columns `wifi_psk_hash` or `homeowner_email`; ALWAYS query `{view_name}`.)
 
 Columns:
-- udi (BIGINT): Unique telemetry record identifier (1..10000)
-- product_id (VARCHAR): Machine/product serial ID (e.g., 'L10000', 'M10001', 'H10002')
-- machine_type (VARCHAR): Quality tier — 'L' (Low), 'M' (Medium), 'H' (High)
-- customer_id (VARCHAR): Enterprise account ID ('CUST-101' through 'CUST-110')
-- customer_name (VARCHAR): Customer organization name (e.g., 'Apex Precision Manufacturing')
-- plant_region (VARCHAR): One of 'NA-East', 'EMEA-Central', 'APAC-South', 'APAC-West'
+- event_id (BIGINT): Unique telemetry event ID (1..10000)
+- device_id (VARCHAR): Smart home device serial ID (e.g., 'THRM-1042', 'LOCK-1201', 'PLUG-1310')
+- device_type (VARCHAR): One of 'SMART_THERMOSTAT', 'SMART_LOCK', 'SMART_PLUG', 'AIR_QUALITY_SENSOR', 'SECURITY_CAMERA', 'ZIGBEE_HUB'
+- room_name (VARCHAR): One of 'Living Room', 'Front Door', 'Back Door', 'Kitchen', 'Master Bedroom', 'Utility Closet', 'Garage', 'Hallway'
+- firmware_version (VARCHAR): One of 'v2.1.4', 'v2.1.5', 'v2.2.0-rc1' (note: 'v2.2.0-rc1' is the canary release with a known regression)
+- customer_id (VARCHAR): Managed smart-home community / subscriber ID ('CUST-101' through 'CUST-110')
+- customer_name (VARCHAR): Community name (e.g., 'Skyline Smart Apartments', 'GreenValley Solar Homes', 'Oakridge Senior Living')
+- home_region (VARCHAR): One of 'NA-East', 'NA-West', 'EMEA-Central', 'APAC-South'
 - recorded_at (TIMESTAMP): Telemetry timestamp (UTC)
-- air_temp_k (DOUBLE): Ambient air temperature in Kelvin (~295-305 normal; <250 is DQ anomaly)
-- process_temp_k (DOUBLE): Cutting process temperature in Kelvin (~305-315 normal; >350 is DQ anomaly)
-- temp_delta_k (DOUBLE): process_temp_k - air_temp_k (Kelvin)
-- rotational_speed_rpm (BIGINT): Spindle speed in RPM (<=0 is DQ_NEGATIVE_RPM)
-- torque_nm (DOUBLE): Applied torque in Nm (NULL is DQ_MISSING_TORQUE)
-- tool_wear_min (BIGINT): Cumulative tool wear in minutes (0..253)
-- estimated_power_w (DOUBLE): Mechanical shaft power in Watts
-- strain_index (DOUBLE): torque_nm * tool_wear_min (min*Nm)
-- machine_failure (BIGINT): 1 if mechanical failure occurred, else 0
-- twf (BIGINT): Tool Wear Failure flag (0 or 1)
-- hdf (BIGINT): Heat Dissipation Failure flag (0 or 1)
-- pwf (BIGINT): Power Failure flag (0 or 1)
-- osf (BIGINT): Overstrain Failure flag (0 or 1)
-- rnf (BIGINT): Random Failure flag (0 or 1)
+- ambient_temp_c (DOUBLE): Indoor temperature in Celsius (~18-26 normal; <6 or >34 on SMART_THERMOSTAT is HVAC fault; <-30 or >85 is DQ anomaly)
+- humidity_pct (DOUBLE): Relative humidity percentage (15..92)
+- battery_pct (DOUBLE): Battery percentage for battery-powered devices (NULL for mains-powered plugs/cameras/hubs; <=15 is critical; <0 or >100 is DQ anomaly)
+- power_watts (DOUBLE): Instantaneous power draw in Watts (>2200 is power overload; NULL on mains devices is DQ anomaly)
+- estimated_daily_kwh (DOUBLE): Projected daily energy usage in kWh
+- rssi_dbm (BIGINT): Wireless RSSI signal strength in dBm (<-82 indicates mesh signal drop)
+- latency_ms (BIGINT): Device command-to-ack latency in ms (>1500 on v2.2.0-rc1 indicates firmware regression)
+- packet_loss_pct (DOUBLE): Wireless packet loss percentage (>15% indicates mesh drop)
+- reboot_count (BIGINT): Watchdog reboot count (>=3 on v2.2.0-rc1 indicates firmware regression)
+- connectivity_score (DOUBLE): Composite link quality score (0..100)
 - anomaly_code (VARCHAR): One of:
-    'NONE', 'ERR_THERMAL_RUNAWAY', 'ERR_POWER_SURGE', 'ERR_OVERSTRAIN_LIMIT',
-    'ERR_TOOL_DEGRADATION', 'ERR_RANDOM_FAULT',
-    'DQ_NEGATIVE_RPM', 'DQ_SENSOR_DRIFT_TEMP', 'DQ_MISSING_TORQUE'
-- anomaly_category (VARCHAR): 'NORMAL', 'MECHANICAL_FAILURE', or 'DATA_QUALITY_ANOMALY'
+    'NONE', 'ERR_FIRMWARE_REGRESSION', 'ERR_POWER_OVERLOAD', 'ERR_THERMAL_HVAC_FAULT',
+    'ERR_BATTERY_CRITICAL', 'ERR_MESH_SIGNAL_DROP',
+    'DQ_IMPOSSIBLE_BATTERY', 'DQ_SENSOR_SPIKE_TEMP', 'DQ_MISSING_POWER'
+- anomaly_category (VARCHAR): 'NORMAL', 'FIRMWARE_INCIDENT', 'DEVICE_FAILURE', or 'DATA_QUALITY_ANOMALY'
 - health_status (VARCHAR): 'HEALTHY', 'CRITICAL', 'WARNING', or 'DATA_QUALITY_ALERT'
 """.strip()
