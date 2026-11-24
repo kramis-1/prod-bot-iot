@@ -1,0 +1,24 @@
+# Environment & Secrets
+.env
+.env.local
+
+# Generated Local Data & Vector Stores
+data/*.duckdb
+data/*.duckdb.wal
+data/chroma_db/
+
+# Python Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

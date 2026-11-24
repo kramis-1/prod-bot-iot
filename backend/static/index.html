@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prod IoT Analyst — Hybrid RAG Assistant</title>
+  <style>
+    :root {
+      --bg-canvas: #faf9f5;
+      --bg-sidebar: #f2f0e8;
+      --bg-surface: #ffffff;
+      --bg-user: #eeece2;
+      --bg-code: #1f1e1b;
+      --text-primary: #1a1915;
+      --text-secondary: #5c594f;
+      --text-muted: #8a867a;
+      --border-subtle: #e5e1d6;
+      --border-strong: #d3cec0;
+      --accent: #d97757;
+      --accent-hover: #c56242;
+      --accent-soft: #f9ebe6;
+      --sev-critical-bg: #fdecec;
+      --sev-critical-fg: #b42318;
+      --sev-warning-bg: #fef4e6;
+      --sev-warning-fg: #b54708;
+      --sev-healthy-bg: #e8f6ee;
+      --sev-healthy-fg: #067647;
+      --sev-info-bg: #eaf2ff;
+      --sev-info-fg: #175cd3;
+      --shadow-sm: 0 1px 2px rgba(26, 25, 21, 0.05);
+      --shadow-md: 0 6px 24px rgba(26, 25, 21, 0.07);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-serif: Georgia, "Times New Roman", serif;
+      --font-mono: "Cascadia Code", "Fira Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 280px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 14px;
+      gap: 16px;
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 6px;
+    }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-serif);
+      font-weight: 700;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .new-chat-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .new-chat-btn:hover {
+      background: #fffdf9;
+      border-color: var(--accent);
+    }
+
+    .sidebar-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 0 6px;
+      margin-bottom: 6px;
+    }
+
+    .prompt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .prompt-chip {
+      text-align: left;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.55);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      line-height: 1.35;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .prompt-chip:hover {
+      background: var(--bg-surface);
+      border-color: var(--border-strong);
+    }
+    .prompt-tag {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-hover);
+    }
+
+    .health-card {
+      margin-top: auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .health-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #12b76a;
+      display: inline-block;
+      margin-right: 5px;
+    }
+    .status-dot.offline { background: #f04438; }
+    .health-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--text-secondary);
+    }
+    .health-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      text-align: right;
+      word-break: break-all;
+    }
+
+    /* Main Workspace */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      position: relative;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 24px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: rgba(250, 249, 245, 0.85);
+      backdrop-filter: blur(8px);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .mobile-menu-btn {
+      display: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      border-radius: 6px;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+    .topbar-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+    .topbar-links a:hover {
+      background: var(--bg-sidebar);
+      color: var(--text-primary);
+    }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 20px 140px;
+    }
+    .chat-container {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* Welcome State */
+    .welcome {
+      text-align: center;
+      margin: 48px auto 12px;
+      max-width: 640px;
+    }
+    .welcome-emblem {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 14px;
+      border-radius: 14px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-serif);
+      font-size: 26px;
+      font-weight: 700;
+    }
+    .welcome h1 {
+      margin: 0 0 8px;
+      font-family: var(--font-serif);
+      font-weight: 500;
+      font-size: 28px;
+      letter-spacing: -0.01em;
+    }
+    .welcome p {
+      margin: 0 0 24px;
+      color: var(--text-secondary);
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+    .welcome-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      text-align: left;
+    }
+    .welcome-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 13px 14px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      box-shadow: var(--shadow-sm);
+    }
+    .welcome-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    .welcome-card-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .welcome-card-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    /* Messages */
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg-row.user {
+      align-items: flex-end;
+    }
+    .user-bubble {
+      max-width: 78%;
+      background: var(--bg-user);
+      color: var(--text-primary);
+      padding: 12px 16px;
+      border-radius: 18px 18px 4px 18px;
+      font-size: 14.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+    }
+
+    .assistant-card {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+    }
+    .badge-CRITICAL { background: var(--sev-critical-bg); color: var(--sev-critical-fg); }
+    .badge-WARNING  { background: var(--sev-warning-bg); color: var(--sev-warning-fg); }
+    .badge-HEALTHY  { background: var(--sev-healthy-bg); color: var(--sev-healthy-fg); }
+    .badge-INFO     { background: var(--sev-info-bg); color: var(--sev-info-fg); }
+    .badge-neutral  { background: var(--bg-sidebar); color: var(--text-secondary); }
+    .badge-model    { background: #f5f4ef; color: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; }
+
+    .md-body {
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--text-primary);
+    }
+    .md-body h1, .md-body h2, .md-body h3, .md-body h4 {
+      margin: 14px 0 6px;
+      line-height: 1.3;
+    }
+    .md-body h2 { font-size: 17px; }
+    .md-body h3 { font-size: 15px; }
+    .md-body p { margin: 8px 0; }
+    .md-body ul, .md-body ol { margin: 8px 0; padding-left: 22px; }
+    .md-body li { margin: 4px 0; }
+    .md-body code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: #f2efe7;
+      padding: 1.5px 5px;
+      border-radius: 5px;
+    }
+    .md-body pre {
+      background: var(--bg-code);
+      color: #f4f1ea;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .md-body pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+    }
+    .md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 13px;
+    }
+    .md-body th, .md-body td {
+      border: 1px solid var(--border-subtle);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    .md-body th { background: var(--bg-sidebar); font-weight: 600; }
+
+    /* Inspection Drawers */
+    .drawers {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 12px;
+    }
+    details.drawer {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: #fcfbf8;
+      overflow: hidden;
+    }
+    details.drawer summary {
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+    details.drawer summary::-webkit-details-marker { display: none; }
+    details.drawer[open] summary {
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+    }
+    .drawer-content {
+      padding: 12px;
+      font-size: 12.5px;
+    }
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+    }
+    .copy-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent-hover); }
+
+    pre.sql-pre {
+      margin: 0 0 12px;
+      background: var(--bg-code);
+      color: #f4f1ea;
+      padding: 10px 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 280px;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+    }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      background: var(--bg-surface);
+    }
+    .data-table th, .data-table td {
+      padding: 6px 9px;
+      border-bottom: 1px solid var(--border-subtle);
+      text-align: left;
+      white-space: nowrap;
+    }
+    .data-table th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-sidebar);
+      font-weight: 600;
+    }
+
+    .rag-item {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      border-radius: 6px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+    .rag-item:last-child { margin-bottom: 0; }
+    .rag-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      margin-bottom: 4px;
+    }
+    .rag-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .rag-text {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+
+    /* Thinking indicator */
+    .thinking {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      padding: 14px 18px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+    }
+    .pulse {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: pulse 1.2s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(0.85); opacity: 0.5; }
+      50% { transform: scale(1.15); opacity: 1; }
+    }
+
+    /* Floating Composer */
+    .composer-dock {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 12px 20px 18px;
+      background: linear-gradient(to top, var(--bg-canvas) 76%, rgba(250, 249, 245, 0));
+      pointer-events: none;
+    }
+    .composer-box {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      padding: 10px 12px 10px 16px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      pointer-events: auto;
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent);
+    }
+    #promptInput {
+      flex: 1;
+      border: none;
+      outline: none;
+      resize: none;
+      background: transparent;
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.5;
+      max-height: 160px;
+      color: var(--text-primary);
+      padding: 4px 0;
+    }
+    #sendBtn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    #sendBtn:hover:not(:disabled) { background: var(--accent-hover); }
+    #sendBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .composer-note {
+      max-width: 820px;
+      margin: 6px auto 0;
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    @media (max-width: 860px) {
+      .sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 30;
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+      }
+      .sidebar.open { transform: translateX(0); }
+      .mobile-menu-btn { display: inline-block; }
+      .welcome-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div>
+          <div class="brand-title">Prod IoT Analyst</div>
+          <div class="brand-sub">Hybrid RAG · Teams Bot UI</div>
+        </div>
+      </div>
+
+      <button class="new-chat-btn" id="newChatBtn" type="button">+ New Chat</button>
+
+      <div>
+        <div class="sidebar-section-label">Starter Prompts</div>
+        <div class="prompt-list">
+          <button class="prompt-chip" data-prompt="What anomalies are affecting CUST-101 and how do we resolve them?">
+            Check CUST-101 anomalies and remediation steps
+            <div><span class="prompt-tag">HYBRID</span></div>
+          </button>
+          <button class="prompt-chip" data-prompt="Which customers have the highest CRITICAL mechanical failures?">
+            Top customers with CRITICAL failures
+            <div><span class="prompt-tag">SQL_ONLY</span></div>
+          </button>
+          <button class="prompt-chip" data-prompt="Show active data quality alerts across all plants">
+            List data quality alerts (DQ_*)
+            <div><span class="prompt-tag">SQL_ONLY</span></div>
+          </button>
+          <button class="prompt-chip" data-prompt="How do we troubleshoot ERR_THERMAL_RUNAWAY and what is the SLA?">
+            Runbook & SLA for ERR_THERMAL_RUNAWAY
+            <div><span class="prompt-tag">RAG_ONLY</span></div>
+          </button>
+          <button class="prompt-chip" data-prompt="Summarize production anomalies by plant region">
+            Regional anomaly breakdown
+            <div><span class="prompt-tag">SQL_ONLY</span></div>
+          </button>
+        </div>
+      </div>
+
+      <div class="health-card" id="healthCard">
+        <div class="health-header">
+          <span><span class="status-dot" id="statusDot"></span>Runtime Status</span>
+          <span id="healthMode" class="health-val">...</span>
+        </div>
+        <div class="health-row">
+          <span>Model</span>
+          <span id="healthModel" class="health-val">...</span>
+        </div>
+        <div class="health-row">
+          <span>View</span>
+          <span id="healthView" class="health-val">...</span>
+        </div>
+        <div class="health-row">
+          <span>Runbooks</span>
+          <span id="healthChunks" class="health-val">...</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobileMenuBtn" type="button">Menu</button>
+          <span>Production Telemetry &amp; Runbook Assistant</span>
+        </div>
+        <div class="topbar-links">
+          <a href="/health" target="_blank">/health</a>
+          <a href="/docs" target="_blank">API Docs</a>
+        </div>
+      </header>
+
+      <div class="chat-scroll" id="chatScroll">
+        <div class="chat-container" id="chatContainer">
+          <section class="welcome" id="welcomeScreen">
+            <div class="welcome-emblem">P</div>
+            <h1>How can I help inspect production today?</h1>
+            <p>
+              Ask natural-language questions over governed DuckDB telemetry (<code>v_customer_iot_health</code>)
+              combined with your operational troubleshooting runbooks.
+            </p>
+            <div class="welcome-grid">
+              <div class="welcome-card" data-prompt="What anomalies are affecting CUST-101 and how do we resolve them?">
+                <div class="welcome-card-title">Customer Root-Cause &amp; Fix</div>
+                <div class="welcome-card-desc">Query CUST-101 failures in DuckDB and pull exact runbook actions.</div>
+              </div>
+              <div class="welcome-card" data-prompt="Which customers have the highest CRITICAL mechanical failures?">
+                <div class="welcome-card-title">Fleet Reliability Ranking</div>
+                <div class="welcome-card-desc">Aggregate CRITICAL thermal, power, and overstrain trips by customer.</div>
+              </div>
+              <div class="welcome-card" data-prompt="Show active data quality alerts across all plants">
+                <div class="welcome-card-title">Data Quality Audit</div>
+                <div class="welcome-card-desc">Inspect DQ_NEGATIVE_RPM, DQ_SENSOR_DRIFT_TEMP, and null torque events.</div>
+              </div>
+              <div class="welcome-card" data-prompt="How do we troubleshoot ERR_POWER_SURGE and what is the SLA?">
+                <div class="welcome-card-title">Runbook &amp; SLA Lookup</div>
+                <div class="welcome-card-desc">Retrieve VFD triage procedures and Tier-1 escalation timelines.</div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="composer-dock">
+        <form class="composer-box" id="chatForm">
+          <textarea
+            id="promptInput"
+            rows="1"
+            placeholder="Ask about CUST-101 anomalies, failure counts, data quality alerts, or runbook steps..."
+          ></textarea>
+          <button id="sendBtn" type="submit" aria-label="Send message">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"></line>
+              <polyline points="5 12 12 5 19 12"></polyline>
+            </svg>
+          </button>
+        </form>
+        <div class="composer-note">
+          Read-only SQL guardrails active · Raw table access blocked · Adaptive Cards v1.5 generated per reply
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const chatContainer = document.getElementById("chatContainer");
+    const chatScroll = document.getElementById("chatScroll");
+    const welcomeScreen = document.getElementById("welcomeScreen");
+    const chatForm = document.getElementById("chatForm");
+    const promptInput = document.getElementById("promptInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const sidebar = document.getElementById("sidebar");
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderInlineMarkdown(text) {
+      let out = escapeHtml(text);
+      out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+      out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+      return out;
+    }
+
+    function renderMarkdown(md) {
+      if (!md) return "";
+      const codeBlocks = [];
+      const textWithTokens = String(md).replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        const token = `@@CODEBLOCK_${codeBlocks.length}@@`;
+        codeBlocks.push(`<pre><code>${escapeHtml(code.trimEnd())}</code></pre>`);
+        return token;
+      });
+
+      const lines = textWithTokens.split(/\r?\n/);
+      const html = [];
+      let inUl = false;
+      let inOl = false;
+      let tableRows = [];
+
+      function closeLists() {
+        if (inUl) { html.push("</ul>"); inUl = false; }
+        if (inOl) { html.push("</ol>"); inOl = false; }
+      }
+
+      function flushTable() {
+        if (tableRows.length === 0) return;
+        const parseCells = (row) =>
+          row.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+        const isSep = (row) => /^\|?(\s*:?-+:?\s*\|)+\s*$/.test(row);
+        const header = parseCells(tableRows[0]);
+        const bodyStart = tableRows.length > 1 && isSep(tableRows[1]) ? 2 : 1;
+        let tbl = "<table><thead><tr>" + header.map((h) => `<th>${renderInlineMarkdown(h)}</th>`).join("") + "</tr></thead><tbody>";
+        for (let i = bodyStart; i < tableRows.length; i++) {
+          if (isSep(tableRows[i])) continue;
+          const cells = parseCells(tableRows[i]);
+          tbl += "<tr>" + cells.map((c) => `<td>${renderInlineMarkdown(c)}</td>`).join("") + "</tr>";
+        }
+        tbl += "</tbody></table>";
+        html.push(tbl);
+        tableRows = [];
+      }
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          closeLists();
+          flushTable();
+          continue;
+        }
+        if (line.startsWith("|") && line.endsWith("|")) {
+          closeLists();
+          tableRows.push(line);
+          continue;
+        }
+        flushTable();
+        const cbMatch = line.match(/^@@CODEBLOCK_(\d+)@@$/);
+        if (cbMatch) {
+          closeLists();
+          html.push(codeBlocks[Number(cbMatch[1])]);
+          continue;
+        }
+        if (/^---+$/.test(line)) {
+          closeLists();
+          html.push('<hr style="border:none;border-top:1px solid var(--border-subtle);margin:12px 0;" />');
+        } else if (line.startsWith("### ")) {
+          closeLists();
+          html.push(`<h3>${renderInlineMarkdown(line.slice(4))}</h3>`);
+        } else if (line.startsWith("## ")) {
+          closeLists();
+          html.push(`<h2>${renderInlineMarkdown(line.slice(3))}</h2>`);
+        } else if (line.startsWith("# ")) {
+          closeLists();
+          html.push(`<h1>${renderInlineMarkdown(line.slice(2))}</h1>`);
+        } else if (/^[-*]\s+/.test(line)) {
+          if (inOl) { html.push("</ol>"); inOl = false; }
+          if (!inUl) { html.push("<ul>"); inUl = true; }
+          html.push(`<li>${renderInlineMarkdown(line.replace(/^[-*]\s+/, ""))}</li>`);
+        } else if (/^\d+\.\s+/.test(line)) {
+          if (inUl) { html.push("</ul>"); inUl = false; }
+          if (!inOl) { html.push("<ol>"); inOl = true; }
+          html.push(`<li>${renderInlineMarkdown(line.replace(/^\d+\.\s+/, ""))}</li>`);
+        } else {
+          closeLists();
+          html.push(`<p>${renderInlineMarkdown(line)}</p>`);
+        }
+      }
+      closeLists();
+      flushTable();
+      return html.join("");
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    }
+
+    function buildSqlDrawer(data) {
+      const sql = data.generated_sql;
+      const sqlResult = data.sql_result;
+      if (!sql && !sqlResult) return null;
+
+      const details = document.createElement("details");
+      details.className = "drawer";
+      const rowCount = sqlResult ? (sqlResult.row_count ?? 0) : 0;
+      details.innerHTML = `
+        <summary>
+          <span>Executed Read-Only SQL &amp; Telemetry (${rowCount} row${rowCount === 1 ? "" : "s"})</span>
+          <span>Expand</span>
+        </summary>
+      `;
+
+      const body = document.createElement("div");
+      body.className = "drawer-content";
+
+      if (sql) {
+        const hdr = document.createElement("div");
+        hdr.className = "code-header";
+        hdr.innerHTML = `<span>DuckDB / Spark Governed Query</span>`;
+        const cpBtn = document.createElement("button");
+        cpBtn.type = "button";
+        cpBtn.className = "copy-btn";
+        cpBtn.textContent = "Copy SQL";
+        cpBtn.onclick = () => copyText(sql, cpBtn);
+        hdr.appendChild(cpBtn);
+        body.appendChild(hdr);
+
+        const pre = document.createElement("pre");
+        pre.className = "sql-pre";
+        pre.textContent = sql;
+        body.appendChild(pre);
+      }
+
+      if (sqlResult && sqlResult.error) {
+        const errP = document.createElement("p");
+        errP.style.color = "var(--sev-critical-fg)";
+        errP.textContent = `SQL Error: ${sqlResult.error}`;
+        body.appendChild(errP);
+      } else if (sqlResult && Array.isArray(sqlResult.rows) && sqlResult.rows.length > 0) {
+        const cols = sqlResult.columns || Object.keys(sqlResult.rows[0]);
+        const wrap = document.createElement("div");
+        wrap.className = "table-wrap";
+        const table = document.createElement("table");
+        table.className = "data-table";
+        const thead = `<thead><tr>${cols.map(c => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>`;
+        const tbody = `<tbody>${sqlResult.rows.map(r =>
+          `<tr>${cols.map(c => `<td>${escapeHtml(r[c] === null || r[c] === undefined ? "NULL" : r[c])}</td>`).join("")}</tr>`
+        ).join("")}</tbody>`;
+        table.innerHTML = thead + tbody;
+        wrap.appendChild(table);
+        body.appendChild(wrap);
+      }
+
+      details.appendChild(body);
+      return details;
+    }
+
+    function buildRagDrawer(ragDocs) {
+      if (!Array.isArray(ragDocs) || ragDocs.length === 0) return null;
+      const details = document.createElement("details");
+      details.className = "drawer";
+      details.innerHTML = `
+        <summary>
+          <span>Runbook Citations (${ragDocs.length} section${ragDocs.length === 1 ? "" : "s"})</span>
+          <span>Expand</span>
+        </summary>
+      `;
+
+      const body = document.createElement("div");
+      body.className = "drawer-content";
+      for (const doc of ragDocs) {
+        const item = document.createElement("div");
+        item.className = "rag-item";
+        const codes = Array.isArray(doc.error_codes) && doc.error_codes.length
+          ? ` · Codes: ${doc.error_codes.join(", ")}`
+          : "";
+        item.innerHTML = `
+          <div class="rag-title">${escapeHtml(doc.title || "Runbook Section")}</div>
+          <div class="rag-meta">Source: ${escapeHtml(doc.source || "iot_errors.md")} · Score: ${escapeHtml(doc.score ?? 0)}${escapeHtml(codes)}</div>
+          <div class="rag-text">${escapeHtml(doc.content || "")}</div>
+        `;
+        body.appendChild(item);
+      }
+      details.appendChild(body);
+      return details;
+    }
+
+    function buildCardDrawer(card) {
+      if (!card) return null;
+      const details = document.createElement("details");
+      details.className = "drawer";
+      details.innerHTML = `
+        <summary>
+          <span>Microsoft Teams Adaptive Card v${escapeHtml(card.version || "1.5")} JSON</span>
+          <span>Expand</span>
+        </summary>
+      `;
+      const body = document.createElement("div");
+      body.className = "drawer-content";
+      const jsonStr = JSON.stringify(card, null, 2);
+
+      const hdr = document.createElement("div");
+      hdr.className = "code-header";
+      hdr.innerHTML = `<span>Paste into adaptivecards.io/designer</span>`;
+      const cpBtn = document.createElement("button");
+      cpBtn.type = "button";
+      cpBtn.className = "copy-btn";
+      cpBtn.textContent = "Copy Card JSON";
+      cpBtn.onclick = () => copyText(jsonStr, cpBtn);
+      hdr.appendChild(cpBtn);
+      body.appendChild(hdr);
+
+      const pre = document.createElement("pre");
+      pre.className = "sql-pre";
+      pre.style.maxHeight = "260px";
+      pre.textContent = jsonStr;
+      body.appendChild(pre);
+
+      details.appendChild(body);
+      return details;
+    }
+
+    function appendUserMessage(text) {
+      if (welcomeScreen) welcomeScreen.style.display = "none";
+      const row = document.createElement("div");
+      row.className = "msg-row user";
+      const bubble = document.createElement("div");
+      bubble.className = "user-bubble";
+      bubble.textContent = text;
+      row.appendChild(bubble);
+      chatContainer.appendChild(row);
+      scrollToBottom();
+    }
+
+    function appendThinkingIndicator() {
+      const row = document.createElement("div");
+      row.className = "msg-row";
+      row.innerHTML = `
+        <div class="thinking">
+          <span class="pulse"></span>
+          <span>Routing intent, querying DuckDB &amp; runbooks, and synthesizing analysis...</span>
+        </div>
+      `;
+      chatContainer.appendChild(row);
+      scrollToBottom();
+      return row;
+    }
+
+    function appendAssistantResponse(data) {
+      const row = document.createElement("div");
+      row.className = "msg-row";
+
+      const card = document.createElement("div");
+      card.className = "assistant-card";
+
+      const sev = String(data.severity || "INFO").toUpperCase();
+      const intent = String(data.intent || "HYBRID").toUpperCase();
+      const meta = data.metadata || {};
+      const modelUsed = meta.synthesis_model || meta.sql_model || meta.router_model || "unknown";
+
+      const badgeRow = document.createElement("div");
+      badgeRow.className = "badge-row";
+      badgeRow.innerHTML = `
+        <span class="badge badge-${escapeHtml(sev)}">${escapeHtml(sev)}</span>
+        <span class="badge badge-neutral">Intent: ${escapeHtml(intent)}</span>
+        <span class="badge badge-model">${escapeHtml(modelUsed)}</span>
+      `;
+      card.appendChild(badgeRow);
+
+      const mdDiv = document.createElement("div");
+      mdDiv.className = "md-body";
+      mdDiv.innerHTML = renderMarkdown(data.answer || "No analysis generated.");
+      card.appendChild(mdDiv);
+
+      const drawers = document.createElement("div");
+      drawers.className = "drawers";
+      const sqlDrawer = buildSqlDrawer(data);
+      const ragDrawer = buildRagDrawer(data.rag_docs);
+      const cardDrawer = buildCardDrawer(data.adaptive_card);
+      if (sqlDrawer) drawers.appendChild(sqlDrawer);
+      if (ragDrawer) drawers.appendChild(ragDrawer);
+      if (cardDrawer) drawers.appendChild(cardDrawer);
+      if (drawers.children.length > 0) card.appendChild(drawers);
+
+      row.appendChild(card);
+      chatContainer.appendChild(row);
+      scrollToBottom();
+    }
+
+    function scrollToBottom() {
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+
+    async function sendMessage(text) {
+      const question = text.trim();
+      if (!question) return;
+
+      sidebar.classList.remove("open");
+      appendUserMessage(question);
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      sendBtn.disabled = true;
+
+      const thinkingRow = appendThinkingIndicator();
+      try {
+        const resp = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const payload = await resp.json();
+        thinkingRow.remove();
+
+        if (!resp.ok) {
+          appendAssistantResponse({
+            severity: "CRITICAL",
+            intent: "ERROR",
+            answer: `Request failed (${resp.status}): ${payload.detail || resp.statusText}`,
+            metadata: { synthesis_model: "server-error" },
+          });
+        } else {
+          appendAssistantResponse(payload);
+        }
+      } catch (err) {
+        thinkingRow.remove();
+        appendAssistantResponse({
+          severity: "CRITICAL",
+          intent: "ERROR",
+          answer: `Network error reaching /api/chat: ${err.message}`,
+          metadata: { synthesis_model: "network-error" },
+        });
+      } finally {
+        sendBtn.disabled = false;
+        promptInput.focus();
+      }
+    }
+
+    async function loadHealth() {
+      try {
+        const resp = await fetch("/health");
+        const h = await resp.json();
+        document.getElementById("statusDot").classList.toggle("offline", h.status !== "ok");
+        document.getElementById("healthMode").textContent = h.mode || "LOCAL";
+        document.getElementById("healthModel").textContent = h.llm_model || "unknown";
+        document.getElementById("healthView").textContent = h.governed_view || "-";
+        document.getElementById("healthChunks").textContent = `${h.runbook_chunks ?? 0} chunks`;
+      } catch {
+        document.getElementById("statusDot").classList.add("offline");
+        document.getElementById("healthMode").textContent = "OFFLINE";
+      }
+    }
+
+    promptInput.addEventListener("input", () => {
+      promptInput.style.height = "auto";
+      promptInput.style.height = Math.min(promptInput.scrollHeight, 160) + "px";
+    });
+
+    promptInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        if (!sendBtn.disabled) sendMessage(promptInput.value);
+      }
+    });
+
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!sendBtn.disabled) sendMessage(promptInput.value);
+    });
+
+    document.getElementById("newChatBtn").addEventListener("click", () => {
+      const nodes = Array.from(chatContainer.children);
+      for (const node of nodes) {
+        if (node !== welcomeScreen) node.remove();
+      }
+      if (welcomeScreen) welcomeScreen.style.display = "block";
+      sidebar.classList.remove("open");
+      promptInput.focus();
+    });
+
+    document.querySelectorAll("[data-prompt]").forEach((el) => {
+      el.addEventListener("click", () => {
+        if (!sendBtn.disabled) sendMessage(el.getAttribute("data-prompt"));
+      });
+    });
+
+    document.getElementById("mobileMenuBtn").addEventListener("click", () => {
+      sidebar.classList.toggle("open");
+    });
+
+    loadHealth();
+  </script>
+</body>
+</html>

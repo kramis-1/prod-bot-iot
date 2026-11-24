@@ -1,0 +1,74 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.16/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.16",
+  "version": "1.0.0",
+  "id": "b7c4e1a2-9d34-4f8a-8c21-6e3f5b8a9012",
+  "packageName": "com.iotanalytics.teamsprodbot",
+  "developer": {
+    "name": "Production Reliability AI Engineering",
+    "websiteUrl": "https://localhost:3978",
+    "privacyUrl": "https://localhost:3978/privacy",
+    "termsOfUseUrl": "https://localhost:3978/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Prod IoT Bot",
+    "full": "Microsoft Teams Production Data Analysis Bot"
+  },
+  "description": {
+    "short": "Hybrid RAG assistant for real-time IoT anomaly detection and runbook triage.",
+    "full": "Enterprise Microsoft Teams bot combining read-only Text-to-SQL telemetry analytics over v_customer_iot_health with semantic troubleshooting runbook retrieval."
+  },
+  "accentColor": "#0F6CBD",
+  "bots": [
+    {
+      "botId": "a1d2c3e4-5f67-4890-b123-456789abcdef",
+      "scopes": [
+        "personal",
+        "team",
+        "groupChat"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": [
+            "personal",
+            "team",
+            "groupChat"
+          ],
+          "commands": [
+            {
+              "title": "Summarize production anomalies",
+              "description": "Show anomaly breakdown across v_customer_iot_health"
+            },
+            {
+              "title": "Check CUST-101 anomalies and remediation",
+              "description": "Query CUST-101 telemetry failures and retrieve runbook fixes"
+            },
+            {
+              "title": "How do we resolve ERR_THERMAL_RUNAWAY?",
+              "description": "Look up Heat Dissipation Failure triage steps in the runbook"
+            },
+            {
+              "title": "Show data quality alerts",
+              "description": "List active DQ_NEGATIVE_RPM, DQ_SENSOR_DRIFT_TEMP, and DQ_MISSING_TORQUE events"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "localhost",
+    "*.ngrok-free.app",
+    "*.ngrok.io"
+  ]
+}
