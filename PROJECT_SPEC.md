@@ -13,7 +13,7 @@ The architecture must remain strictly **provider-agnostic** via environment vari
 - **Agent Orchestration:** `langgraph` + `openai` Python SDK (Groq OpenAI-compatible open-source endpoint `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` or local Ollama `qwen2.5-coder:3b`/`14b` in `LOCAL` mode)
 - **Database (Local):** `duckdb` (exposing a read-only view `v_customer_iot_health` masking `wifi_psk_hash` and `homeowner_email` to mirror Databricks Unity Catalog governance)
 - **Vector Store (Local):** `chromadb` with `sentence-transformers` (`BAAI/bge-small-en-v1.5`) + subprocess-probed `LocalPersistentVectorStore` NumPy fallback for older CPUs
-- **Dataset Domain:** 10,000-row Smart Home IoT Fleet Telemetry (`SMART_THERMOSTAT`, `SMART_LOCK`, `SMART_PLUG`, `AIR_QUALITY_SENSOR`, `SECURITY_CAMERA`, `ZIGBEE_HUB`) with OTA firmware `v2.2.0-rc1` regression cohort, 5 `ERR_*` failure modes, and 3 `DQ_*` data quality anomalies
+- **Dataset Domain:** Hugging Face `hoangbang/smart-home-energy-prediction` (UCI Smart Home Appliances Energy / Zigbee Multi-Room Sensor Network, 10,000 rows, with automatic offline fallback) enriched with Smart Home fleet telemetry (`SMART_THERMOSTAT`, `SMART_LOCK`, `SMART_PLUG`, `AIR_QUALITY_SENSOR`, `SECURITY_CAMERA`, `ZIGBEE_HUB`), OTA firmware `v2.2.0-rc1` regression cohort, 5 `ERR_*` failure modes, and 3 `DQ_*` data quality anomalies
 
 ---
 

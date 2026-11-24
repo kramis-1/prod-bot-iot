@@ -77,7 +77,9 @@ Run in terminal during viva:
 
 ## High-Probability Viva Questions & Concise Answers
 
-1. **Why Hybrid RAG instead of pure RAG or pure Text-to-SQL?**
+1. **Where does the Smart Home IoT dataset come from?**
+   - Baseline room-by-room Zigbee temperatures (`T1`–`T9`), relative humidities (`RH_1`–`RH_9`), and appliance/lighting power consumption come directly from the public Hugging Face dataset [`hoangbang/smart-home-energy-prediction`](https://huggingface.co/datasets/hoangbang/smart-home-energy-prediction) (UCI Smart Home Appliances Energy Prediction, Candanedo et al.), tagged with `data_source = 'hf:hoangbang/smart-home-energy-prediction'` inside `v_customer_iot_health`, and enriched with multi-community fleet metadata, an OTA `v2.2.0-rc1` regression incident, and `DQ_*` data quality faults (with an `--offline` fallback).
+2. **Why Hybrid RAG instead of pure RAG or pure Text-to-SQL?**
    - *Pure RAG* hallucinates counts and cannot aggregate 10,000 live rows; *pure Text-to-SQL* returns numbers but cannot prescribe `ota-ctl rollback` commands or 10-minute Senior Living SLAs. In our LangGraph `HYBRID` path, SQL results dynamically extract `anomaly_code` values to augment the vector query, grounding remediation in live evidence.
 2. **How do you prevent LLM prompt injection from dropping tables or leaking homeowner emails?**
    - Three layers of defense-in-depth: (a) DuckDB view `v_customer_iot_health` masks `wifi_psk_hash` and `homeowner_email`, (b) `DatabaseConnector.validate_sql()` strips comments/fences and rejects DML/DDL, multi-statement `;`, and any mention of `raw_iot_telemetry`, and (c) DuckDB connections open with `read_only=True`.

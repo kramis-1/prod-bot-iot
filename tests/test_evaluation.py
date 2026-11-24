@@ -138,6 +138,14 @@ def test_smart_home_dataset_contains_all_anomalies_and_ota_cohort():
     )
     assert fw_res["rows"][0]["n"] == code_counts["ERR_FIRMWARE_REGRESSION"]
 
+    src_res = db.execute_query("SELECT DISTINCT data_source FROM v_customer_iot_health")
+    sources = [r["data_source"] for r in src_res["rows"]]
+    assert len(sources) == 1
+    assert sources[0] in {
+        "hf:hoangbang/smart-home-energy-prediction",
+        "synthetic-offline-fallback",
+    }
+
 
 # ---------------------------------------------------------------------------
 # 3. Intent Routing Benchmark

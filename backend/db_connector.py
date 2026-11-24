@@ -239,6 +239,7 @@ Columns:
 - packet_loss_pct (DOUBLE): Wireless packet loss percentage (>15% indicates mesh drop)
 - reboot_count (BIGINT): Watchdog reboot count (>=3 on v2.2.0-rc1 indicates firmware regression)
 - connectivity_score (DOUBLE): Composite link quality score (0..100)
+- data_source (VARCHAR): Provenance tag (e.g., 'hf:hoangbang/smart-home-energy-prediction' or 'synthetic-offline-fallback')
 - anomaly_code (VARCHAR): One of:
     'NONE', 'ERR_FIRMWARE_REGRESSION', 'ERR_POWER_OVERLOAD', 'ERR_THERMAL_HVAC_FAULT',
     'ERR_BATTERY_CRITICAL', 'ERR_MESH_SIGNAL_DROP',

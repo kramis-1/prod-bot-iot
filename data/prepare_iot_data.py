@@ -1,26 +1,29 @@
 """Prepare local DuckDB Smart Home IoT fleet database and governed read-only view.
 
-Generates a deterministic 10,000-row Smart Home IoT telemetry dataset spanning
-10 managed smart-home communities/subscribers (`CUST-101` to `CUST-110`),
-6 smart-home device categories, an active OTA firmware `v2.2.0-rc1` regression
-incident, physical device failures, and telemetry data quality anomalies.
+Loads real Smart Home Zigbee wireless sensor network telemetry from Hugging Face
+(`hoangbang/smart-home-energy-prediction` — UCI Appliances Energy Prediction:
+room-by-room temperatures `T1..T9`, humidities `RH_1..RH_9`, `Appliances` & `lights`
+power draw), with automatic HF Parquet fallback and deterministic offline fallback.
 
-Stores raw data (including sensitive `wifi_psk_hash` and `homeowner_email`) in
-`raw_iot_telemetry` and exposes the governed read-only view
-`v_customer_iot_health` with PII/secrets masked and health metrics derived.
+Enriches 10,000 real telemetry records with managed Smart Home community metadata
+(`CUST-101` to `CUST-110`), 6 device categories, an active OTA firmware
+`v2.2.0-rc1` regression cohort, physical device failures, telemetry data quality
+anomalies, and masked PII (`wifi_psk_hash`, `homeowner_email`).
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import logging
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 import duckdb
+import httpx
 import numpy as np
 import pandas as pd
 
@@ -31,6 +34,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from backend.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+HF_DATASET_ID = "hoangbang/smart-home-energy-prediction"
+HF_PARQUET_API_URL = (
+    f"https://huggingface.co/api/datasets/{HF_DATASET_ID}/parquet/default/train"
+)
 
 CUSTOMERS = [
     ("CUST-101", "Skyline Smart Apartments", "NA-East"),
@@ -55,10 +63,76 @@ DEVICE_SPECS = [
     ("ZIGBEE_HUB", "ZHUB", 0.10, False, ["Hallway", "Utility Closet", "Living Room"], 6.5),
 ]
 
+# Maps each Smart Home room to its real Zigbee sensor pair in the UCI Smart Home dataset
+ROOM_TO_UCI_SENSOR = {
+    "Kitchen": ("T1", "RH_1"),
+    "Living Room": ("T2", "RH_2"),
+    "Utility Closet": ("T3", "RH_3"),
+    "Hallway": ("T4", "RH_4"),
+    "Master Bedroom": ("T8", "RH_8"),
+    "Front Door": ("T6", "RH_6"),
+    "Back Door": ("T5", "RH_5"),
+    "Garage": ("T7", "RH_7"),
+}
 
-def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.DataFrame:
-    """Generate realistic multi-device Smart Home IoT fleet telemetry."""
+
+def _load_smart_home_from_huggingface(num_rows: int = 10000) -> Optional[pd.DataFrame]:
+    """Load `hoangbang/smart-home-energy-prediction` via `datasets` or HF Parquet API."""
+    # Tier 1: Standard Hugging Face `datasets` library
+    try:
+        from datasets import load_dataset
+
+        ds = load_dataset(HF_DATASET_ID, split="train")
+        df = ds.to_pandas()
+        if len(df) > 0:
+            logger.info("Loaded %d rows from Hugging Face `datasets` (%s).", len(df), HF_DATASET_ID)
+            return df.iloc[:num_rows].reset_index(drop=True)
+    except Exception as exc:
+        logger.debug("HF `datasets` loader unavailable (%s); trying HF Parquet API.", exc)
+
+    # Tier 2: Direct official Hugging Face Parquet API (works regardless of huggingface-hub pin)
+    try:
+        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+            meta_resp = client.get(HF_PARQUET_API_URL)
+            meta_resp.raise_for_status()
+            parquet_urls = meta_resp.json()
+            if isinstance(parquet_urls, list) and parquet_urls:
+                pq_resp = client.get(parquet_urls[0])
+                pq_resp.raise_for_status()
+                df = pd.read_parquet(io.BytesIO(pq_resp.content))
+                if len(df) > 0:
+                    logger.info(
+                        "Loaded %d rows from Hugging Face Parquet API (%s).",
+                        len(df),
+                        HF_DATASET_ID,
+                    )
+                    return df.iloc[:num_rows].reset_index(drop=True)
+    except Exception as exc:
+        logger.warning("Could not fetch Hugging Face dataset '%s' (%s); using offline fallback.", HF_DATASET_ID, exc)
+
+    return None
+
+
+def generate_smart_home_telemetry(
+    num_rows: int = 10000,
+    seed: int = 42,
+    prefer_hf: bool = True,
+) -> Tuple[pd.DataFrame, str]:
+    """Build 10,000 Smart Home IoT fleet rows anchored on real HF telemetry when online."""
     rng = np.random.default_rng(seed)
+    hf_df = _load_smart_home_from_huggingface(num_rows=num_rows) if prefer_hf else None
+
+    if hf_df is not None and len(hf_df) >= 1000:
+        data_source = f"hf:{HF_DATASET_ID}"
+        # Sample/cycle to exact num_rows deterministically if HF split has fewer rows
+        if len(hf_df) < num_rows:
+            sample_idx = rng.integers(0, len(hf_df), size=num_rows)
+            hf_df = hf_df.iloc[sample_idx].reset_index(drop=True)
+        else:
+            hf_df = hf_df.iloc[:num_rows].reset_index(drop=True)
+    else:
+        data_source = "synthetic-offline-fallback"
+        hf_df = None
 
     event_ids = np.arange(1, num_rows + 1, dtype=np.int64)
 
@@ -105,28 +179,65 @@ def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.D
         (anchor - timedelta(minutes=int(m))).replace(tzinfo=None) for m in offsets_minutes
     ]
 
-    # Normal baseline sensor telemetry
-    ambient_temp_c = np.round(rng.normal(loc=22.0, scale=2.4, size=num_rows), 1)
-    humidity_pct = np.clip(np.round(rng.normal(loc=46.0, scale=8.5, size=num_rows), 1), 15.0, 92.0)
+    # Baseline ambient_temp_c, humidity_pct, and power_watts anchored on REAL HF UCI Zigbee readings
+    ambient_temp_c = np.zeros(num_rows, dtype=float)
+    humidity_pct = np.zeros(num_rows, dtype=float)
+    battery_pct = np.full(num_rows, np.nan, dtype=float)
+    power_watts = np.zeros(num_rows, dtype=float)
+
+    if hf_df is not None:
+        appliances_wh = hf_df["Appliances"].to_numpy(dtype=float)
+        lights_wh = hf_df["lights"].to_numpy(dtype=float)
+        # Convert 10-minute energy (Wh) to average instantaneous Watts (* 6)
+        real_home_watts = np.clip((appliances_wh + lights_wh) * 6.0, 20.0, 1950.0)
+
+        sensor_cols = {
+            room: (hf_df[t_col].to_numpy(dtype=float), hf_df[rh_col].to_numpy(dtype=float))
+            for room, (t_col, rh_col) in ROOM_TO_UCI_SENSOR.items()
+            if t_col in hf_df.columns and rh_col in hf_df.columns
+        }
+        fallback_t = hf_df["T1"].to_numpy(dtype=float)
+        fallback_rh = hf_df["RH_1"].to_numpy(dtype=float)
+
+        for i, d_i in enumerate(dev_idx):
+            room = room_name[i]
+            t_arr, rh_arr = sensor_cols.get(room, (fallback_t, fallback_rh))
+            ambient_temp_c[i] = round(float(np.clip(t_arr[i], 8.0, 32.0)), 1)
+            humidity_pct[i] = round(float(np.clip(rh_arr[i], 15.0, 92.0)), 1)
+
+            is_batt = DEVICE_SPECS[d_i][3]
+            base_w = DEVICE_SPECS[d_i][5]
+            if is_batt:
+                battery_pct[i] = float(np.clip(np.round(rng.normal(loc=74.0, scale=18.0)), 18, 100))
+            if device_type[i] == "SMART_PLUG":
+                power_watts[i] = round(float(real_home_watts[i]), 1)
+            elif device_type[i] == "SMART_THERMOSTAT":
+                power_watts[i] = round(float(np.clip(real_home_watts[i] * 0.45, 40.0, 1400.0)), 1)
+            else:
+                power_watts[i] = float(
+                    np.clip(np.round(rng.normal(loc=base_w, scale=max(base_w * 0.25, 0.4)), 1), 0.2, 50.0)
+                )
+    else:
+        ambient_temp_c = np.round(rng.normal(loc=22.0, scale=2.4, size=num_rows), 1)
+        humidity_pct = np.clip(np.round(rng.normal(loc=46.0, scale=8.5, size=num_rows), 1), 15.0, 92.0)
+        for i, d_i in enumerate(dev_idx):
+            is_batt = DEVICE_SPECS[d_i][3]
+            base_w = DEVICE_SPECS[d_i][5]
+            if is_batt:
+                battery_pct[i] = float(np.clip(np.round(rng.normal(loc=74.0, scale=18.0)), 18, 100))
+            power_watts[i] = float(
+                np.clip(np.round(rng.normal(loc=base_w, scale=max(base_w * 0.28, 0.5)), 1), 0.2, 1850.0)
+            )
+
     rssi_dbm = np.clip(np.round(rng.normal(loc=-61.0, scale=7.5, size=num_rows)).astype(int), -95, -35)
     latency_ms = np.clip(np.round(rng.normal(loc=115.0, scale=45.0, size=num_rows)).astype(int), 18, 900)
     packet_loss_pct = np.clip(np.round(rng.exponential(scale=1.6, size=num_rows), 2), 0.0, 12.0)
     reboot_count = rng.choice([0, 1], size=num_rows, p=[0.96, 0.04]).astype(np.int64)
 
-    battery_pct = np.full(num_rows, np.nan, dtype=float)
-    power_watts = np.zeros(num_rows, dtype=float)
-    for i, d_i in enumerate(dev_idx):
-        is_batt = DEVICE_SPECS[d_i][3]
-        base_w = DEVICE_SPECS[d_i][5]
-        if is_batt:
-            battery_pct[i] = float(np.clip(np.round(rng.normal(loc=74.0, scale=18.0)), 18, 100))
-        power_watts[i] = float(np.clip(np.round(rng.normal(loc=base_w, scale=max(base_w * 0.28, 0.5)), 1), 0.2, 1850.0))
+    # --- Inject Realistic Smart Home Fleet Incident Scenarios ---
 
-    # --- Inject Realistic Smart Home Failure Scenarios ---
-
-    # 1. OTA Firmware v2.2.0-rc1 Regression Incident (~22% of v2.2.0-rc1 fleet exhibits memory leak / latency spike / reboots)
-    rc1_mask = firmware_version == "v2.2.0-rc1"
-    rc1_indices = np.where(rc1_mask)[0]
+    # 1. OTA Firmware v2.2.0-rc1 Regression Incident (~24% of canary fleet exhibits latency/reboot bug)
+    rc1_indices = np.where(firmware_version == "v2.2.0-rc1")[0]
     fw_bug_count = int(len(rc1_indices) * 0.24)
     fw_bug_idx = rng.choice(rc1_indices, size=fw_bug_count, replace=False)
     latency_ms[fw_bug_idx] = rng.integers(1650, 4800, size=fw_bug_count)
@@ -165,15 +276,12 @@ def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.D
     dq_indices = rng.choice(dq_pool, size=dq_count, replace=False)
     third = dq_count // 3
 
-    # 6a. DQ_IMPOSSIBLE_BATTERY (battery_pct < 0 or > 100)
     dq_batt_idx = dq_indices[:third]
     battery_pct[dq_batt_idx] = rng.choice([-12.0, -5.0, 128.0, 255.0], size=len(dq_batt_idx))
 
-    # 6b. DQ_SENSOR_SPIKE_TEMP (ambient_temp_c < -30 or > 85 — e.g. Fahrenheit sent as Celsius / open thermistor)
     dq_temp_idx = dq_indices[third : 2 * third]
     ambient_temp_c[dq_temp_idx] = rng.choice([-45.0, 98.6, 112.4, 140.0], size=len(dq_temp_idx))
 
-    # 6c. DQ_MISSING_POWER (NULL power_watts on mains-powered SMART_PLUG/SMART_THERMOSTAT/ZIGBEE_HUB)
     mains_dq_candidates = dq_pool[
         np.isin(device_type[dq_pool], ["SMART_PLUG", "SMART_THERMOSTAT", "ZIGBEE_HUB"])
         & (~np.isin(dq_pool, dq_indices[: 2 * third]))
@@ -191,7 +299,7 @@ def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.D
         for cid, eid in zip(customer_id, event_ids)
     ]
 
-    return pd.DataFrame(
+    df = pd.DataFrame(
         {
             "event_id": event_ids,
             "device_id": device_id,
@@ -210,10 +318,12 @@ def generate_smart_home_telemetry(num_rows: int = 10000, seed: int = 42) -> pd.D
             "latency_ms": latency_ms.astype("int64"),
             "packet_loss_pct": packet_loss_pct,
             "reboot_count": reboot_count,
+            "data_source": data_source,
             "wifi_psk_hash": wifi_psk_hash,
             "homeowner_email": homeowner_email,
         }
     )
+    return df, data_source
 
 
 GOVERNED_VIEW_SQL = """
@@ -245,6 +355,7 @@ WITH classified AS (
                 ROUND(100.0 + (rssi_dbm + 50.0) * 1.2 - packet_loss_pct * 2.0, 1)
             )
         ) AS connectivity_score,
+        data_source,
         CASE
             WHEN battery_pct IS NOT NULL AND (battery_pct < 0 OR battery_pct > 100) THEN 'DQ_IMPOSSIBLE_BATTERY'
             WHEN ambient_temp_c < -30.0 OR ambient_temp_c > 85.0 THEN 'DQ_SENSOR_SPIKE_TEMP'
@@ -283,7 +394,6 @@ def prepare_database(
     prefer_hf: bool = True,
 ) -> Path:
     """Create or refresh the DuckDB Smart Home IoT database and governed view."""
-    del prefer_hf  # Kept for signature compatibility with startup callers
     settings = get_settings()
     target_path = Path(db_path) if db_path is not None else settings.duckdb_path
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -298,10 +408,12 @@ def prepare_database(
                         "DESCRIBE v_customer_iot_health"
                     ).fetchall()
                 }
-                if {"device_type", "firmware_version", "connectivity_score"}.issubset(cols):
+                if {"device_type", "firmware_version", "connectivity_score", "data_source"}.issubset(cols):
                     return target_path
 
-    df = generate_smart_home_telemetry(num_rows=10000, seed=42)
+    df, data_source = generate_smart_home_telemetry(
+        num_rows=10000, seed=42, prefer_hf=prefer_hf
+    )
 
     with duckdb.connect(str(target_path)) as conn:
         conn.register("smart_home_df_view", df)
@@ -322,7 +434,12 @@ def prepare_database(
             """
         ).fetchall()
 
-    logger.info("Prepared Smart Home DuckDB at %s (%d rows).", target_path, total_rows)
+    logger.info(
+        "Prepared Smart Home DuckDB at %s (%d rows, source=%s).",
+        target_path,
+        total_rows,
+        data_source,
+    )
     for code, count in anomalies:
         logger.info("  - %s: %d rows", code, count)
 
@@ -338,12 +455,15 @@ def main() -> None:
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Offline flag retained for CLI compatibility (generator runs locally).",
+        help="Skip Hugging Face download and use deterministic offline Smart Home generator.",
     )
     args = parser.parse_args()
 
     db_file = prepare_database(force=args.force, prefer_hf=not args.offline)
     with duckdb.connect(str(db_file), read_only=True) as conn:
+        source_val = conn.execute(
+            "SELECT DISTINCT data_source FROM v_customer_iot_health LIMIT 1"
+        ).fetchone()[0]
         summary = conn.execute(
             """
             SELECT health_status, COUNT(*) AS total
@@ -352,7 +472,7 @@ def main() -> None:
             ORDER BY total DESC
             """
         ).fetchall()
-    print(f"Smart Home IoT Database ready: {db_file}")
+    print(f"Smart Home IoT Database ready: {db_file} (source: {source_val})")
     for status, total in summary:
         print(f"  {status}: {total}")
 
