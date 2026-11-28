@@ -36,7 +36,7 @@ Use this timed talking script alongside [SmartHome_IoT_Hybrid_RAG_Presentation.p
 | **Slide 11 — Live Demo Walkthrough** | `6:45 – 9:05` | **[SWITCH TO LIVE SCREEN DEMO (~2 min 20 sec)]** Run the 5 live demos below: (1) OTA `v2.2.0-rc1` Hybrid query in Web UI + expand SQL & Runbook drawers, (2) 2-turn follow-up on `CUST-101` filtering `SMART_LOCK`, (3) `SQL_ONLY` DQ audit + `RAG_ONLY` Oakridge Senior Living SLA, (4) live Adaptive Card with **Toggle Executed SQL** in Bot Framework Emulator, and (5) `pytest -v tests/test_evaluation.py` in terminal showing `31 passed`. |
 | **Slide 12 — Results Achieved** | `9:05 – 9:30` | Summarizing our verified results: **31/31** automated `pytest` tests passed (100% PII masking, 8/8 SQL injection blocks, 9/9 intent routing accuracy, 8/8 RAG Hit@3 recall), and all 5 live Groq benchmarks succeeded (`6.40s` on Q1, `7.33s` on Q5) including live automatic HTTP 429 failover to `qwen/qwen3.8-27b`. |
 | **Slide 13 — Limitations & Roadmap** | `9:30 – 9:50` | We stay transparent about local constraints—Groq's free-tier rate limit, lightweight local vector fallback on laptops where PyTorch/ChromaDB cannot load, and M365 org requirements for Teams sideloading. Promoting to enterprise Databricks requires only updating `.env`, and future work includes streaming MQTT into Delta Live Tables and Human-in-the-Loop rollback buttons inside Teams cards. |
-| **Slide 14 — Thank You** | `9:50 – 10:00` | Thank you for watching! All code, documentation, and evaluation tests are available at `github.com/kramis-1/prod-bot-iot`. |
+| **Slide 14 — Thank You** | `9:50 – 10:00` | Thank you for watching! I would be happy to answer any questions about the architecture, evaluation, or live demo. |
 
 ---
 
