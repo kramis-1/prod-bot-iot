@@ -9,6 +9,7 @@ The codebase is strictly **provider-agnostic** via `.env` (`MODE=LOCAL` vs `MODE
 > - **Architecture, Sequence Diagrams & Core Concepts:** [PROJECT_FLOW_AND_CONCEPTS.md](./PROJECT_FLOW_AND_CONCEPTS.md)
 > - **Live Demo & Viva Walkthrough Script:** [DEMO_GUIDE.md](./DEMO_GUIDE.md)
 > - **Technical Specification:** [PROJECT_SPEC.md](./PROJECT_SPEC.md)
+> - **Submission Deliverables:** [Presentation Slides (`.pptx`)](./deliverables/SmartHome_IoT_Hybrid_RAG_Presentation.pptx) · [Project Report (`.pdf`)](./deliverables/SmartHome_IoT_Hybrid_RAG_Project_Report.pdf) · [Project Report (`.docx`)](./deliverables/SmartHome_IoT_Hybrid_RAG_Project_Report.docx)
 
 ---
 
